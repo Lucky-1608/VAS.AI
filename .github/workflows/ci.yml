@@ -49,3 +49,57 @@ jobs:
           npm ci
           npm test
           npm run build
+
+  judge-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Start the production web build, API, migration and worker images
+        run: |
+          cat > .env <<'ENV'
+          VAS_ENV=production
+          VAS_PRIMARY_PROVIDER=fake
+          VAS_DEFAULT_MODEL_PROVIDER=fake
+          VAS_PUBLIC_DEMO_MODE=true
+          VAS_ALLOW_SEED_USERS=false
+          VAS_DATABASE_URL=postgresql://vas:local_fixture@demo-db:5432/vas
+          VAS_COOKIE_SECURE=false
+          VAS_CORS_ORIGINS=http://127.0.0.1:5173
+          ENV
+          echo "VAS_JWT_SECRET=$(openssl rand -hex 32)" >> .env
+          echo "VAS_WEBHOOK_SIGNING_SECRET=$(openssl rand -hex 32)" >> .env
+          cat > "$RUNNER_TEMP/compose-demo.yml" <<'YAML_OVERRIDE'
+          services:
+            demo-db:
+              image: postgres:16-alpine
+              environment:
+                POSTGRES_USER: vas
+                POSTGRES_PASSWORD: local_fixture
+                POSTGRES_DB: vas
+              healthcheck:
+                test: ["CMD-SHELL", "pg_isready -U vas"]
+                interval: 2s
+                timeout: 3s
+                retries: 30
+            migrate:
+              depends_on:
+                demo-db:
+                  condition: service_healthy
+          YAML_OVERRIDE
+          docker compose -f infra/docker-compose.yml -f "$RUNNER_TEMP/compose-demo.yml" up --build -d
+          curl --fail --retry 15 --retry-delay 2 --retry-all-errors http://127.0.0.1:5173/ready
+      - name: Verify guest approval, rejection and Stop through Nginx
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/browser/approval_demo.py
+      - name: Inspect failing service startup
+        if: failure()
+        run: docker compose -f infra/docker-compose.yml -f "$RUNNER_TEMP/compose-demo.yml" logs --tail=80
+      - name: Stop temporary CI services
+        if: always()
+        run: docker compose -f infra/docker-compose.yml -f "$RUNNER_TEMP/compose-demo.yml" down -v
