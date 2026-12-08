@@ -8,13 +8,14 @@ import uuid
 from collections import deque
 from datetime import timedelta, timezone
 
-from fastapi import APIRouter, Cookie, Depends, Request, Response
+from fastapi import APIRouter, Cookie, Depends, Header, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from vas_core.auth.security import (
     ActorContext,
     create_access_token,
+    decode_access_token,
     generate_refresh_token,
     hash_password,
     hash_token,
@@ -430,6 +431,42 @@ async def logout(
     response.delete_cookie("vas_access_token", path="/")
     response.delete_cookie("vas_refresh_token", path="/api/v1/auth")
     return {"status": "logged_out"}
+
+
+@router.get("/session")
+async def session_status(
+    authorization: str | None = Header(default=None),
+    vas_access_token: str | None = Cookie(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, object]:
+    """Non-throwing session probe for public routes (prevents 401 console noise on landing page)."""
+    raw_token = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        raw_token = authorization[7:].strip()
+    elif vas_access_token:
+        raw_token = vas_access_token.strip()
+    if not raw_token:
+        return {"authenticated": False, "user": None}
+    try:
+        payload = decode_access_token(raw_token)
+    except AuthError:
+        return {"authenticated": False, "user": None}
+
+    user_id = str(payload.get("sub", ""))
+    tenant_id = str(payload.get("tid", ""))
+    user = (
+        await db.execute(select(User).where(User.id == user_id, User.tenant_id == tenant_id))
+    ).scalar_one_or_none()
+    if user is None or not user.is_active:
+        return {"authenticated": False, "user": None}
+    if user.expires_at is not None:
+        exp = user.expires_at if user.expires_at.tzinfo else user.expires_at.replace(tzinfo=timezone.utc)
+        if exp <= utc_now():
+            return {"authenticated": False, "user": None}
+    tenant = (await db.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
+    if tenant is None:
+        return {"authenticated": False, "user": None}
+    return {"authenticated": True, "user": _serialize_user(user, tenant)}
 
 
 @router.get("/me")

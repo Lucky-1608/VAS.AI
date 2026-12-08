@@ -52,6 +52,7 @@ async def model_diagnostics(
     actor: ActorContext = Depends(get_current_actor),
     svc: ServiceContainer = Depends(get_services),
 ) -> dict[str, Any]:
+    actor.require_permission("models:read")
     return await svc.gateway.diagnostics()
 
 

@@ -63,6 +63,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "analytics:query",
         "multimodal:upload",
         "multimodal:confirm",
+        "models:read",
     },
     "manager": {
         "goals:read",
@@ -89,6 +90,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "analytics:query",
         "multimodal:upload",
         "multimodal:confirm",
+        "models:read",
         "models:diagnostics",
     },
     "admin": {

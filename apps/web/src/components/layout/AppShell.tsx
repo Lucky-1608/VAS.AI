@@ -83,11 +83,12 @@ export const AppShell: React.FC = () => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
 
   const {
     user,
+    signingOut,
+    setSigningOut,
     clearSession,
     coreState,
     activeMode,
@@ -205,7 +206,6 @@ export const AppShell: React.FC = () => {
     } finally {
       queryClient.clear();
       clearSession();
-      setSigningOut(false);
       navigate("/", { replace: true });
     }
   };

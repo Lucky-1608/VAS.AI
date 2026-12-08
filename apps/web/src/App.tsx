@@ -142,12 +142,16 @@ const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
   const user = useVasStore((s) => s.user);
   const authInitialized = useVasStore((s) => s.authInitialized);
+  const signingOut = useVasStore((s) => s.signingOut);
 
   if (!authInitialized) {
     return <PageLoader />;
   }
 
   if (!user) {
+    if (signingOut) {
+      return <Navigate to="/" replace />;
+    }
     const intended = `${location.pathname}${location.search}${location.hash}`;
     const loginUrl =
       intended && intended !== "/app"

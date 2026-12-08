@@ -11,7 +11,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from vas_core.config import get_settings
-from vas_core.db.base import Base
+from vas_core.db.base import Base, _prepare_async_db_url
 import vas_core.db.models  # noqa: F401 — ensure all tables are registered
 
 config = context.config
@@ -22,7 +22,8 @@ target_metadata = Base.metadata
 
 
 def get_url() -> str:
-    return get_settings().database_url
+    url, _ = _prepare_async_db_url(get_settings().database_url)
+    return url
 
 
 def run_migrations_offline() -> None:
@@ -43,12 +44,14 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
+    url, connect_args = _prepare_async_db_url(get_settings().database_url)
     section = config.get_section(config.config_ini_section) or {}
-    section["sqlalchemy.url"] = get_url()
+    section["sqlalchemy.url"] = url
     connectable = async_engine_from_config(
         section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

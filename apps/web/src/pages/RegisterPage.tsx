@@ -283,7 +283,7 @@ export const RegisterPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="text-[11px] text-[#525660]">
+          <div className="text-[11px] text-[#7C818B]">
             Passwords are hashed with Argon2id. No third-party trackers.
           </div>
         </div>

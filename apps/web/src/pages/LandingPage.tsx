@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowRight, ArrowUpRight, Loader2, Menu, X } from "lucide-react";
 import { api } from "../lib/api";
@@ -162,7 +162,11 @@ const SAFETY_GUARANTEES = [
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
-  const { user, setUser, reducedMotion, webglEnabled } = useVasStore();
+  const { user, setUser, setSigningOut, reducedMotion, webglEnabled } = useVasStore();
+
+  useEffect(() => {
+    setSigningOut(false);
+  }, [setSigningOut]);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [heroCoreState, setHeroCoreState] = useState<CoreState>("idle");
   const [activeScreenId, setActiveScreenId] = useState<string>(SHOWCASE_SCREENS[0].id);
@@ -490,6 +494,8 @@ export const LandingPage: React.FC = () => {
                   key={activeScreen.id}
                   src={activeScreen.src}
                   alt={activeScreen.alt}
+                  width={1440}
+                  height={900}
                   loading="lazy"
                   decoding="async"
                   className="block max-h-[580px] w-full object-contain object-top"

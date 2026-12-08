@@ -228,7 +228,7 @@ export const LoginPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="text-[11px] text-[#525660]">
+          <div className="text-[11px] text-[#7C818B]">
             Protected by HTTP-only JWT sessions and tenant-level data isolation.
           </div>
         </div>

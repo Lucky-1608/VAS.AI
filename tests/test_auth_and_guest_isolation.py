@@ -121,6 +121,11 @@ async def test_registration_login_profile_and_logout_lifecycle(test_env: dict[st
 async def test_unauthenticated_protection_and_cross_user_isolation(test_env: dict[str, object]):
     client: AsyncClient = test_env["client"]  # type: ignore[assignment]
 
+    # Public session probe returns 200 authenticated=False without 401 console noise
+    probe = await client.get("/api/v1/auth/session")
+    assert probe.status_code == 200
+    assert probe.json() == {"authenticated": False, "user": None}
+
     # Unauthenticated requests to protected routes fail with 401
     assert (await client.get("/api/v1/auth/me")).status_code == 401
     assert (await client.get("/api/v1/brain/conversations")).status_code == 401
@@ -241,6 +246,6 @@ async def test_isolated_guest_demo_sandbox_permissions_and_budget(test_env: dict
 
     # Guest execution budget enforces 429 once exhausted
     g1_user_id = g1_data["user"]["id"]
-    deps._GUEST_USAGE_COUNTS[g1_user_id] = deps.GUEST_REQUEST_BUDGET
+    deps._guest_request_counts[g1_user_id] = deps.GUEST_REQUEST_BUDGET
     over_budget = await client.get("/api/v1/brain/conversations", headers=h_g1)
     assert over_budget.status_code == 429

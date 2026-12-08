@@ -296,6 +296,8 @@ export const CommandCenterPage: React.FC = () => {
       )}
 
       <textarea
+        id="vas-goal-composer"
+        name="goal"
         aria-label="Universal VAS Command Composer"
         rows={isIdle ? 2 : 1}
         value={input}

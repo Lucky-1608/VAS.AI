@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import datetime
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import DateTime, String
 from sqlalchemy.ext.asyncio import (
@@ -44,13 +45,55 @@ _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 
 
-def init_engine(database_url: str | None = None) -> AsyncEngine:
-    global _engine, _session_factory
-    url = database_url or get_settings().database_url
-    connect_args = {}
+def _prepare_async_db_url(raw_url: str) -> tuple[str, dict[str, object]]:
+    """Normalize PostgreSQL URLs for asyncpg and configure Supabase/PgBouncer connect_args."""
+    url = raw_url.strip()
+    if not url:
+        raise RuntimeError(
+            "VAS_DATABASE_URL is not configured. Set it in .env to your Supabase PostgreSQL connection string."
+        )
+    if url.startswith("postgres://"):
+        url = "postgresql+asyncpg://" + url[len("postgres://") :]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+asyncpg://" + url[len("postgresql://") :]
+
+    connect_args: dict[str, object] = {}
     if url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
-    _engine = create_async_engine(url, echo=False, future=True, connect_args=connect_args)
+        return url, connect_args
+
+    parsed = urlsplit(url)
+    query_pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    filtered_pairs: list[tuple[str, str]] = []
+    ssl_mode: str | None = None
+    for k, v in query_pairs:
+        if k.lower() == "sslmode":
+            ssl_mode = v.lower()
+        else:
+            filtered_pairs.append((k, v))
+
+    host = (parsed.hostname or "").lower()
+    is_supabase = "supabase.co" in host or "supabase.com" in host
+    if ssl_mode in {"require", "verify-ca", "verify-full"} or is_supabase:
+        connect_args["ssl"] = "require"
+    if "pooler.supabase.com" in host or parsed.port == 6543:
+        connect_args["statement_cache_size"] = 0
+
+    clean_url = urlunsplit(parsed._replace(query=urlencode(filtered_pairs)))
+    return clean_url, connect_args
+
+
+def init_engine(database_url: str | None = None) -> AsyncEngine:
+    global _engine, _session_factory
+    raw_url = database_url or get_settings().database_url
+    url, connect_args = _prepare_async_db_url(raw_url)
+    _engine = create_async_engine(
+        url,
+        echo=False,
+        future=True,
+        pool_pre_ping=True,
+        connect_args=connect_args,
+    )
     _session_factory = async_sessionmaker(_engine, expire_on_commit=False, class_=AsyncSession)
     return _engine
 

@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,8 +34,18 @@ class Settings(BaseSettings):
     public_demo_mode: bool = True
     allow_seed_users: bool = True
 
-    database_url: str = "sqlite+aiosqlite:///./data/vas_dev.db"
+    database_url: str = ""
     storage_root: Path = Path("./data/uploads")
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _normalize_database_url(cls, v: object) -> str:
+        url = str(v or "").strip()
+        if url.startswith("postgres://"):
+            return "postgresql+asyncpg://" + url[len("postgres://") :]
+        if url.startswith("postgresql://"):
+            return "postgresql+asyncpg://" + url[len("postgresql://") :]
+        return url
 
     jwt_secret: str = Field(
         default="dev-only-insecure-secret-change-before-production-32bytes",

@@ -82,8 +82,17 @@ class VasApiClient {
 
   async restoreSession(): Promise<UserSession | null> {
     try {
-      const me = await this.request<UserSession>("/api/v1/auth/me", { method: "GET" }, true, false);
-      return me;
+      const data = await this.request<{ authenticated: boolean; user: UserSession | null }>(
+        "/api/v1/auth/session",
+        { method: "GET" },
+        false,
+        false
+      );
+      if (data.authenticated && data.user) {
+        return data.user;
+      }
+      this.setTokens(null, null);
+      return null;
     } catch {
       this.setTokens(null, null);
       return null;

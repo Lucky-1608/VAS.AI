@@ -33,8 +33,10 @@ interface VasState {
   // Auth
   user: UserSession | null;
   authInitialized: boolean;
+  signingOut: boolean;
   setUser: (user: UserSession | null) => void;
   setAuthInitialized: (initialized: boolean) => void;
+  setSigningOut: (signingOut: boolean) => void;
   clearSession: () => void;
 
   // Authoritative Runtime / Core State (shared across Core, Timeline, Graph, Right Panel)
@@ -85,8 +87,10 @@ const prefersReduced =
 export const useVasStore = create<VasState>((set) => ({
   user: null,
   authInitialized: false,
-  setUser: (user) => set({ user }),
+  signingOut: false,
+  setUser: (user) => set({ user, signingOut: false }),
   setAuthInitialized: (authInitialized) => set({ authInitialized }),
+  setSigningOut: (signingOut) => set({ signingOut }),
   clearSession: () =>
     set({
       user: null,
