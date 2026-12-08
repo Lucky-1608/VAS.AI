@@ -16,7 +16,7 @@ from vas_core.db.models import ToolInvocation
 from vas_core.errors import ApprovalRequiredError, PolicyBlockedError, VasError
 from vas_core.logging import redact_obj
 from vas_core.models.gateway import ModelGateway
-from vas_core.models.types import ChatMessage, ModelRequest
+from vas_core.models.types import ChatMessage, ModelRequest, response_provenance
 from vas_core.security.approvals import ApprovalService
 from vas_core.security.policy import ActionContext, PolicyEngine, RiskLevel, wrap_untrusted_data
 from vas_core.tools.builtin import register_builtin_tools
@@ -45,6 +45,8 @@ class ToolLoopResult:
     provider: str = ""
     model: str = ""
     is_fixture: bool = False
+    degraded: bool = False
+    model_provenance: list[dict[str, Any]] = field(default_factory=list)
 
 
 class ToolExecutor:
@@ -343,6 +345,7 @@ class ToolExecutor:
         last_provider = ""
         last_model = ""
         is_fixture = False
+        provenance: list[dict[str, Any]] = []
 
         for _round in range(max_rounds):
             resp = await gateway.complete(
@@ -355,7 +358,8 @@ class ToolExecutor:
             )
             last_provider = resp.provider
             last_model = resp.model
-            is_fixture = resp.is_fixture
+            is_fixture = is_fixture or resp.is_fixture
+            provenance.append(response_provenance(resp, task_type="tool_use"))
 
             if not resp.tool_calls:
                 return ToolLoopResult(
@@ -365,8 +369,11 @@ class ToolExecutor:
                     provider=last_provider,
                     model=last_model,
                     is_fixture=is_fixture,
+                    degraded=is_fixture,
+                    model_provenance=provenance,
                 )
 
+            messages.append(ChatMessage(role="assistant", content=resp.content, tool_calls=resp.tool_calls))
             for call in resp.tool_calls:
                 if allowlist is not None and call.name not in allowlist:
                     messages.append(
@@ -422,13 +429,17 @@ class ToolExecutor:
 
         # Final synthesis pass without further tool calls
         final_resp = await gateway.complete(ModelRequest(task_type="synthesis", messages=messages))
+        provenance.append(response_provenance(final_resp, task_type="synthesis"))
+        is_fixture = is_fixture or final_resp.is_fixture
         return ToolLoopResult(
             final_answer=final_resp.content,
             tool_calls=outcomes,
             pending_approvals=pending_approvals,
             provider=final_resp.provider,
             model=final_resp.model,
-            is_fixture=final_resp.is_fixture,
+            is_fixture=is_fixture,
+            degraded=is_fixture,
+            model_provenance=provenance,
         )
 
 

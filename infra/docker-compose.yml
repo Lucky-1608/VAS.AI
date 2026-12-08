@@ -5,6 +5,15 @@ services:
     ports:
       - "6379:6379"
 
+  migrate:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.api
+    env_file:
+      - ../.env
+    command: ["alembic", "-c", "infra/alembic.ini", "upgrade", "head"]
+    restart: "no"
+
   api:
     build:
       context: ..
@@ -13,6 +22,9 @@ services:
       - ../.env
     ports:
       - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   worker:
@@ -21,6 +33,9 @@ services:
       dockerfile: infra/Dockerfile.worker
     env_file:
       - ../.env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   web:

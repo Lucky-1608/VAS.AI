@@ -8,6 +8,8 @@ const HUMAN_LABELS: Record<string, string> = {
   reviewed_readonly: "Read-only review",
   verified: "Verified",
   unverified: "Unverified",
+  uncertain: "Uncertain",
+  degraded: "Degraded",
   completed: "Completed",
   processed: "Processed",
   escalated: "Escalated",
@@ -45,7 +47,7 @@ export const StatusPill: React.FC<{ value: string }> = ({ value }) => {
   if (["verified", "done", "completed", "processed", "approved", "accept", "ok", "connected", "low", "ready"].includes(v)) {
     dot = "bg-[#70C69B]";
     text = "text-[#70C69B]";
-  } else if (["awaiting_approval", "pending", "escalated", "revise", "medium", "partial", "needs_clarification", "unconfigured", "fallback"].includes(v)) {
+  } else if (["awaiting_approval", "pending", "escalated", "revise", "medium", "partial", "needs_clarification", "unconfigured", "fallback", "unverified", "uncertain", "degraded"].includes(v)) {
     dot = "bg-[#E1B36A]";
     text = "text-[#E1B36A]";
   } else if (["blocked", "failed", "rejected", "forbidden", "high", "critical", "canceled", "error", "unreachable"].includes(v)) {

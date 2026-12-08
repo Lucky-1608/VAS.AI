@@ -5,14 +5,13 @@ from __future__ import annotations
 import asyncio
 from logging.config import fileConfig
 
+import vas_core.db.models  # noqa: F401 — ensure all tables are registered
 from alembic import context
-from sqlalchemy import pool
+from sqlalchemy import pool, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
-
 from vas_core.config import get_settings
 from vas_core.db.base import Base, _prepare_async_db_url
-import vas_core.db.models  # noqa: F401 — ensure all tables are registered
 
 config = context.config
 if config.config_file_name is not None:
@@ -40,6 +39,9 @@ def run_migrations_offline() -> None:
 def do_run_migrations(connection: Connection) -> None:
     context.configure(connection=connection, target_metadata=target_metadata)
     with context.begin_transaction():
+        if connection.dialect.name == "postgresql":
+            # Rolling revisions can start together. Serialize schema upgrades.
+            connection.execute(text("SELECT pg_advisory_xact_lock(842391042)"))
         context.run_migrations()
 
 

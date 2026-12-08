@@ -1,5 +1,22 @@
 # VAS OS — Implementation Status (`docs/IMPLEMENTATION_STATUS.md`)
 
+## Theme 10 verification · 8 December 2026
+
+| Check | Result | Environment |
+|---|---|---|
+| Full backend suite | 49 passed | SQLite and local PostgreSQL 16.2, each run separately |
+| Fresh schema and repeat migration | Reached `0003_plan_provenance` | Alembic with PostgreSQL 16.2 |
+| Frontend | 28 tests passed, TypeScript and Vite build passed | React/Vite |
+| Approval | Edited title saved once | Chromium desktop, real API and worker, temporary guest |
+| Rejection | Blocked with zero matching saved tasks | Chromium at 390 px, separate guest |
+| Stop | Canceled before the task was written | Chromium desktop, separate guest |
+
+The browser rehearsal used the explicitly selected offline planner, SQLite and a production frontend build. Tests exercised database writes, background execution, decisions and receipts. A public browser run with the deployment's configured live model and a publicly accessible recording are outstanding.
+
+## Historical module results
+
+The table below records earlier module-level checks. The Theme 10 results above describe this revision.
+
 Status legend:
 - `planned`: Designed in architecture/traceability, not yet coded.
 - `implemented`: Code and migrations written, not yet verified by automated tests.

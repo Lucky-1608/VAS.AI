@@ -1,4 +1,4 @@
-"""Themes 1 & 3 acceptance tests: Editable DAG, Replanning, Approval Pause/Resume, Worker Lease, Multi-Agent."""
+"""Local editable DAG, bounded retry, approval, worker lease, and collaboration tests."""
 
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ async def test_theme1_editable_dag_replan_approval_cancel_rerun_and_worker_recov
     assert edited.status_code == 200
     assert edited.json()["version"] == 2
 
-    # 3. Start run with controlled injected failure on step_calc -> bounded replan recovers, then pauses at approval step
+    # 3. A bounded retry repeats the same step, then the run pauses for approval.
     run_res = await client.post(
         f"/api/v1/goals/{goal_id}/start",
         headers=headers,
@@ -76,7 +76,8 @@ async def test_theme1_editable_dag_replan_approval_cancel_rerun_and_worker_recov
     )
     assert run_res.status_code == 200
     run_data = run_res.json()
-    assert run_data["replan_count"] >= 1
+    assert run_data["replan_count"] == 0
+    assert run_data["retry_count"] == 1
     assert run_data["status"] == "awaiting_approval"
 
     write_step = next(s for s in run_data["steps"] if s["step_key"] == "step_write_task")
@@ -90,13 +91,15 @@ async def test_theme1_editable_dag_replan_approval_cancel_rerun_and_worker_recov
 
     final_run = (await client.get(f"/api/v1/runs/{run_data['id']}", headers=headers)).json()
     assert final_run["status"] == "done"
-    assert final_run["outcome"] == "verified"
+    assert final_run["outcome"] == "unverified"
+    assert final_run["is_fixture"] is True
 
     # 5. SSE cursor replay returns hash-chained events
     sse = await client.get(f"/api/v1/runs/{run_data['id']}/events?cursor=0", headers=headers)
     assert sse.status_code == 200
     assert "run.started" in sse.text
-    assert "run.replanned" in sse.text
+    assert "step.retry_scheduled" in sse.text
+    assert "run.replanned" not in sse.text
 
     # 6. Rerun preserves history and requires fresh approval
     rerun = await client.post(f"/api/v1/runs/{run_data['id']}/rerun", headers=headers)
@@ -140,11 +143,11 @@ async def test_theme3_multi_agent_collaboration_critique_turn_cap_and_denied_too
     svc = get_services()
     headers, user_data = await login_headers(client, "member@demo.local", "MemberPass123!")
 
-    # 1. Roster exposes >= 3 distinct reasoning roles
+    # 1. Roster exposes planner/specialist roles and an honest deterministic checklist reviewer.
     roster = (await client.get("/api/v1/agents/roster", headers=headers)).json()
     assert {"planner", "specialist", "reviewer"}.issubset({r["role"] for r in roster})
 
-    # 2. Seeded defect triggers Reviewer critique -> Specialist revision -> Accepted!
+    # 2. Seeded defect triggers checklist revision, but fixture reasoning remains unverified.
     collab = await client.post(
         "/api/v1/agents/collaborate",
         headers=headers,
@@ -157,7 +160,9 @@ async def test_theme3_multi_agent_collaboration_critique_turn_cap_and_denied_too
     assert collab.status_code == 200
     c_data = collab.json()
     assert c_data["revisions"] == 1
-    assert c_data["outcome"] == "verified"
+    assert c_data["outcome"] == "unverified"
+    assert c_data["is_fixture"] is True and c_data["degraded"] is True
+    assert c_data["reviewer_kind"] == "deterministic_service"
     roles_seen = [ar["agent_role"] for ar in c_data["agent_runs"]]
     assert "planner" in roles_seen and "specialist" in roles_seen and "reviewer" in roles_seen
 

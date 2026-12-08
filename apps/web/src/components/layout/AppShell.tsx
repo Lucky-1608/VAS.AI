@@ -83,6 +83,7 @@ export const AppShell: React.FC = () => {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
 
   const {
@@ -150,6 +151,7 @@ export const AppShell: React.FC = () => {
     queryFn: () => api.get<Array<Record<string, unknown>>>("/api/v1/approvals?status=pending"),
     enabled: Boolean(user),
     refetchInterval: 20000,
+    refetchIntervalInBackground: false,
   });
 
   useEffect(() => {
@@ -177,10 +179,11 @@ export const AppShell: React.FC = () => {
   const activeModelId = isGuest ? "" : String(modelDiag?.active_model || "");
 
   const handleLoadConversation = async (convId: string) => {
+    setHistoryError(null);
     try {
       const msgs = await api.get<
-        Array<{ id: string; role: "user" | "assistant"; content: string; mode?: string; created_at: string }>
-      >(`/api/v1/brain/conversations/${convId}/messages`);
+        Array<{ id: string; role: "user" | "assistant"; content: string; mode?: string; created_at: string; metadata?: Record<string, unknown> }>
+      >(`/api/v1/brain/conversations/${encodeURIComponent(convId)}`);
       setConversation(
         convId,
         msgs.map((m) => ({
@@ -189,12 +192,18 @@ export const AppShell: React.FC = () => {
           content: m.content,
           mode: m.mode,
           timestamp: m.created_at,
+          verification_status: typeof m.metadata?.verification_status === "string" ? m.metadata.verification_status : undefined,
+          specialists: Array.isArray(m.metadata?.specialists) ? m.metadata.specialists as string[] : [],
+          provider: typeof m.metadata?.provider === "string" ? m.metadata.provider : undefined,
+          model: typeof m.metadata?.model === "string" ? m.metadata.model : undefined,
+          is_fixture: m.metadata?.is_fixture === true,
+          degraded: m.metadata?.degraded === true,
         }))
       );
       navigate("/app");
       setMobileMenuOpen(false);
-    } catch {
-      // ignore unavailable thread
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : "Unable to load this conversation. Please try again.");
     }
   };
 
@@ -642,6 +651,7 @@ export const AppShell: React.FC = () => {
         </div>
 
         <main className="flex-1 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-8 sm:py-6">
+          {historyError && <p role="alert" className="mb-3 rounded border border-[#E27D83]/40 p-3 text-xs text-[#E27D83]">{historyError}</p>}
           <ErrorBoundary>
             <Outlet />
           </ErrorBoundary>

@@ -236,7 +236,7 @@ export const LoginPage: React.FC = () => {
         {/* Right column: Restrained Intelligence Core Field */}
         <div className="hidden border-l border-[#1A1C21] bg-[#0E0F12] lg:flex lg:flex-col lg:items-center lg:justify-between lg:p-14">
           <div className="flex w-full items-center justify-between font-mono text-[11px] text-[#696E78]">
-            <span>THEME 03 · MULTI-AGENT COLLABORATION</span>
+            <span>THEME 10 · HUMAN-IN-THE-LOOP &amp; SAFE AGENTS</span>
             <span>VAS CORE</span>
           </div>
 

@@ -1,11 +1,12 @@
-"""Section 17 Final End-to-End Hackathon Acceptance Test Suite.
+"""Offline acceptance checks for selected application runtime contracts.
 
-Verifies every mandatory common requirement and safety invariant end-to-end:
+Inference is an explicitly selected fixture. These are not organizer judge tests or
+evidence of live provider/deployment readiness. Covered workflows include:
 - Authentication
 - Goal submission & dynamic plan generation
 - Ambiguous goal clarification
-- Dynamic specialist selection
-- >=3 collaborating reasoning agents with Reviewer critique & bounded revision
+- Intent routing and scripted tool selection
+- Planner/specialist turns with a deterministic checklist and bounded revision
 - >=3 real tools returning actual observations
 - Bounded failure recovery
 - Human approval pause + full metadata + rejection prevents execution
@@ -66,9 +67,9 @@ async def test_hackathon_end_to_end_acceptance_flow(test_env):
     )
     assert recovered.status_code == 200
     assert recovered.json()["status"] == "done"
-    assert recovered.json()["outcome"] == "verified"
+    assert recovered.json()["outcome"] == "unverified"  # Fixture reasoning is not a verified goal answer.
 
-    # 4. At least 3 distinct agents collaborate with Reviewer critique & bounded revision
+    # 4. Planner/specialist turns and a deterministic checklist preserve fixture provenance.
     collab = await client.post(
         "/api/v1/agents/collaborate",
         headers=admin_h,
@@ -83,7 +84,9 @@ async def test_hackathon_end_to_end_acceptance_flow(test_env):
     roles_seen = {r["agent_role"] for r in cj["agent_runs"]}
     assert {"planner", "specialist", "reviewer"}.issubset(roles_seen)
     assert cj["revisions"] >= 1
-    assert cj["outcome"] == "verified"
+    assert cj["outcome"] == "unverified"
+    assert cj["is_fixture"] is True and cj["degraded"] is True
+    assert cj["reviewer_kind"] == "deterministic_service"
 
     # 5. At least 3 real tools execute dynamically and return actual observations
     loop = await client.post(
@@ -92,6 +95,7 @@ async def test_hackathon_end_to_end_acceptance_flow(test_env):
         json={"goal_prompt": "Search hackathon requirements document, lookup open tasks, and compute 120 + 35 + 45."},
     )
     assert loop.status_code == 200
+    assert loop.json()["is_fixture"] is True
     tool_calls = loop.json()["tool_calls"]
     tool_names = {t["tool_name"] for t in tool_calls}
     assert {"document_search", "task_db_lookup", "safe_calculator"}.issubset(tool_names)

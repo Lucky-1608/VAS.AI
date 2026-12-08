@@ -26,6 +26,10 @@ export interface ConversationTurn {
   verification_status?: string;
   tool_traces?: ToolTraceItem[];
   artifacts?: Record<string, unknown>;
+  provider?: string;
+  model?: string;
+  is_fixture?: boolean;
+  degraded?: boolean;
   timestamp: string;
 }
 
@@ -54,6 +58,8 @@ interface VasState {
   }) => void;
 
   // Active Conversation
+  activeRunId: string | null;
+  setActiveRunId: (id: string | null) => void;
   conversationId: string | null;
   turns: ConversationTurn[];
   setConversation: (id: string | null, turns?: ConversationTurn[]) => void;
@@ -94,6 +100,7 @@ export const useVasStore = create<VasState>((set) => ({
   clearSession: () =>
     set({
       user: null,
+      activeRunId: null,
       conversationId: null,
       turns: [],
       coreState: "idle",
@@ -118,6 +125,8 @@ export const useVasStore = create<VasState>((set) => ({
       recentToolTraces: toolTraces !== undefined ? toolTraces : prev.recentToolTraces,
     })),
 
+  activeRunId: null,
+  setActiveRunId: (activeRunId) => set({ activeRunId }),
   conversationId: null,
   turns: [],
   setConversation: (conversationId, turns) =>

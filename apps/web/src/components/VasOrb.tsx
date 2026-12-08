@@ -11,6 +11,11 @@ export type CoreState =
   | "awaiting_approval"
   | "verified"
   | "completed"
+  | "unverified"
+  | "blocked"
+  | "canceled"
+  | "uncertain"
+  | "failed"
   | "error";
 
 const STATE_META: Record<CoreState, { label: string; colorClass: string }> = {
@@ -22,8 +27,13 @@ const STATE_META: Record<CoreState, { label: string; colorClass: string }> = {
   executing_tools: { label: "Executing", colorClass: "text-[#81B4E8]" },
   collaborating: { label: "Collaborating", colorClass: "text-[#A89AFC]" },
   awaiting_approval: { label: "Awaiting Approval", colorClass: "text-[#E1B36A]" },
-  verified: { label: "Completed", colorClass: "text-[#70C69B]" },
+  verified: { label: "Verified", colorClass: "text-[#70C69B]" },
   completed: { label: "Completed", colorClass: "text-[#70C69B]" },
+  unverified: { label: "Unverified", colorClass: "text-[#E1B36A]" },
+  blocked: { label: "Blocked", colorClass: "text-[#E27D83]" },
+  canceled: { label: "Canceled", colorClass: "text-[#A0A4AD]" },
+  uncertain: { label: "Uncertain", colorClass: "text-[#E1B36A]" },
+  failed: { label: "Failed", colorClass: "text-[#E27D83]" },
   error: { label: "Error", colorClass: "text-[#E27D83]" },
 };
 

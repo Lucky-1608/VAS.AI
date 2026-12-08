@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_access_ttl_minutes: int = 30
     jwt_refresh_ttl_days: int = 7
+    cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    cookie_secure: bool | None = None
     credential_encryption_key: str = ""
     webhook_signing_secret: str = "dev-webhook-hmac-secret-change-me"
 
@@ -107,6 +109,18 @@ class Settings(BaseSettings):
     worker_poll_interval_seconds: float = 1.0
     worker_lease_seconds: int = 60
     worker_max_concurrency: int = 4
+
+    @property
+    def secure_cookies(self) -> bool:
+        return self.cookie_secure if self.cookie_secure is not None else self.env == "production"
+
+    @model_validator(mode="after")
+    def validate_cookie_policy(self) -> "Settings":
+        if self.cookie_samesite == "none" and not self.secure_cookies:
+            raise ValueError("SameSite=None requires secure cookies over HTTPS")
+        if self.env == "production" and "allow_seed_users" not in self.model_fields_set:
+            self.allow_seed_users = False
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

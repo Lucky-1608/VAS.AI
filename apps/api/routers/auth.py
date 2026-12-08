@@ -10,12 +10,11 @@ from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Cookie, Depends, Header, Request, Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from vas_core.auth.security import (
     ActorContext,
     create_access_token,
-    decode_access_token,
     generate_refresh_token,
     hash_password,
     hash_token,
@@ -27,7 +26,12 @@ from vas_core.db.models import RefreshToken, Tenant, User
 from vas_core.db.seed import seed_isolated_workspace
 from vas_core.errors import AuthError, ConflictError, ForbiddenError, RateLimitError, VasError
 
-from apps.api.deps import GUEST_REQUEST_BUDGET, get_current_actor, get_guest_requests_remaining
+from apps.api.deps import (
+    GUEST_REQUEST_BUDGET,
+    get_current_actor,
+    get_guest_requests_remaining,
+    load_session_user,
+)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -103,13 +107,13 @@ def _set_auth_cookies(
     access_max_age: int,
     refresh_max_age: int,
 ) -> None:
-    is_prod = get_settings().env == "production"
+    settings = get_settings()
     response.set_cookie(
         key="vas_access_token",
         value=access_token,
         httponly=True,
-        samesite="lax",
-        secure=is_prod,
+        samesite=settings.cookie_samesite,
+        secure=settings.secure_cookies,
         max_age=access_max_age,
         path="/",
     )
@@ -117,8 +121,8 @@ def _set_auth_cookies(
         key="vas_refresh_token",
         value=refresh_token,
         httponly=True,
-        samesite="lax",
-        secure=is_prod,
+        samesite=settings.cookie_samesite,
+        secure=settings.secure_cookies,
         max_age=refresh_max_age,
         path="/api/v1/auth",
     )
@@ -358,15 +362,22 @@ async def refresh_session(
     settings = get_settings()
     new_raw = generate_refresh_token()
     new_row = RefreshToken(
+        id=str(uuid.uuid4()),
         tenant_id=row.tenant_id,
         user_id=row.user_id,
         token_hash=hash_token(new_raw),
         expires_at=now + timedelta(days=1 if user.is_guest else settings.jwt_refresh_ttl_days),
     )
+    rotated = await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.id == row.id, RefreshToken.revoked_at.is_(None), RefreshToken.expires_at > now)
+        .values(revoked_at=now, replaced_by_id=new_row.id)
+        .execution_options(synchronize_session=False)
+    )
+    if rotated.rowcount != 1:
+        raise AuthError("Refresh token was already rotated", code="refresh_invalid")
     db.add(new_row)
     await db.flush()
-    row.revoked_at = now
-    row.replaced_by_id = new_row.id
 
     access_token = create_access_token(
         user_id=user.id,
@@ -448,22 +459,10 @@ async def session_status(
     if not raw_token:
         return {"authenticated": False, "user": None}
     try:
-        payload = decode_access_token(raw_token)
+        _, user = await load_session_user(db, raw_token)
     except AuthError:
         return {"authenticated": False, "user": None}
-
-    user_id = str(payload.get("sub", ""))
-    tenant_id = str(payload.get("tid", ""))
-    user = (
-        await db.execute(select(User).where(User.id == user_id, User.tenant_id == tenant_id))
-    ).scalar_one_or_none()
-    if user is None or not user.is_active:
-        return {"authenticated": False, "user": None}
-    if user.expires_at is not None:
-        exp = user.expires_at if user.expires_at.tzinfo else user.expires_at.replace(tzinfo=timezone.utc)
-        if exp <= utc_now():
-            return {"authenticated": False, "user": None}
-    tenant = (await db.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
+    tenant = await db.get(Tenant, user.tenant_id)
     if tenant is None:
         return {"authenticated": False, "user": None}
     return {"authenticated": True, "user": _serialize_user(user, tenant)}

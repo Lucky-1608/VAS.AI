@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Background, Controls, Edge, MarkerType, Node, ReactFlow } from "@xyflow/react";
 import { GitBranch, Play, Search, Scale } from "lucide-react";
+import { coreStateForOutcome } from "../../lib/outcomes";
 import { api } from "../../lib/api";
 import { useVasStore } from "../../stores/useVasStore";
 import { StatusPill, SurfacePanel } from "../../components/ui/Primitives";
@@ -14,11 +15,12 @@ export const AgentStudioPage: React.FC = () => {
   const [goalPrompt, setGoalPrompt] = useState(
     "Analyze hackathon requirements document, check open persisted tasks, and compute budget total 120 + 35 + 45."
   );
-  const [seedDefect, setSeedDefect] = useState(true);
+  const [seedDefect, setSeedDefect] = useState(false);
   const [collabResult, setCollabResult] = useState<Record<string, unknown> | null>(null);
   const [baseline, setBaseline] = useState<Record<string, unknown> | null>(null);
   const [selectedNodeInfo, setSelectedNodeInfo] = useState<Record<string, unknown> | null>(null);
   const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const { data: roster = [], isLoading } = useQuery({
     queryKey: ["agents", "roster"],
@@ -125,6 +127,8 @@ export const AgentStudioPage: React.FC = () => {
   }, [collabResult]);
 
   const runCollab = async () => {
+    if (running) return;
+    setError(null);
     setRunning(true);
     setCoreState("collaborating");
     try {
@@ -138,10 +142,13 @@ export const AgentStudioPage: React.FC = () => {
       setExecutionTelemetry({
         mode: "multi_agent",
         specialists: ["planner", "specialist", "reviewer"],
-        verificationStatus: String(res.outcome || "verified"),
+        verificationStatus: String(res.outcome || "unverified"),
         toolTraces: (res.tool_invocations as Array<{ tool_name: string; outcome: string }>) || [],
       });
-      setCoreState(res.outcome === "verified" ? "completed" : "awaiting_approval");
+      setCoreState(coreStateForOutcome(res.outcome));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Collaboration failed. Please retry.");
+      setCoreState("failed");
     } finally {
       setRunning(false);
     }
@@ -152,14 +159,16 @@ export const AgentStudioPage: React.FC = () => {
       <div className="border-b border-[#27292E] pb-4">
         <h1 className="text-lg font-medium tracking-tight text-[#F0F1F3]">Agent Studio</h1>
         <p className="mt-1 text-xs text-[#696E78]">
-          Coordinate multi-agent Planner → Specialist → Reviewer sessions and inspect active specialist capabilities.
+          Coordinate planning and tool execution, then inspect the deterministic reviewer checklist and specialist capabilities.
         </p>
       </div>
 
+      {error && <p role="alert" className="text-xs text-[#E27D83]">{error}</p>}
+      {collabResult && <p className="text-xs text-[#A0A4AD]">Provider: {String(collabResult.provider || "not reported")} · Model: {String(collabResult.model || "not reported")} {collabResult.is_fixture === true && <StatusPill value="fixture" />} {collabResult.degraded === true && <StatusPill value="degraded" />}</p>}
       {/* Collaboration runner */}
       <SurfacePanel
         title="Collaborative Execution"
-        subtitle="Run bounded planning, execution, and critique handoffs across specialist roles"
+        subtitle="Run bounded planning, execution, and evidence-checklist handoffs across specialist roles"
         action={collabResult && <StatusPill value={String(collabResult.outcome)} />}
       >
         <textarea
@@ -180,7 +189,11 @@ export const AgentStudioPage: React.FC = () => {
               onClick={async () => {
                 setRunning(true);
                 try {
+                  setError(null);
                   setBaseline(await api.post<Record<string, unknown>>("/api/v1/agents/compare-baseline", { goal_prompt: goalPrompt }));
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Baseline comparison failed.");
+                  setCoreState("failed");
                 } finally {
                   setRunning(false);
                 }

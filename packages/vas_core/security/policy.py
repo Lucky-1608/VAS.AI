@@ -192,6 +192,15 @@ class PolicyEngine:
             risk = "medium"
             required_role = "manager"
 
+        # Temporary demo users own their sandbox checklist. All other writes
+        # retain the normal member or manager review requirement.
+        if (self.public_demo_mode and ctx.actor.is_guest and ctx.actor.role == "guest"
+                and ctx.actor.has_permission("approvals:decide_own_low_med")
+                and ctx.tool_name == "task_mutate" and ctx.action_type == "write_internal"
+                and ctx.side_effect_level == "reversible_internal" and risk == "medium"
+                and ctx.data_sensitivity in {"public", "internal"}):
+            required_role = "guest"
+
         # Model may suggest a HIGHER risk, never downgrade deterministic risk
         if ctx.model_suggested_risk and RISK_ORDER.get(ctx.model_suggested_risk, 0) > RISK_ORDER[risk]:
             risk = ctx.model_suggested_risk

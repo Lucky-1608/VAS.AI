@@ -3,11 +3,13 @@ FROM python:3.11-slim
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    VAS_STORAGE_ROOT=/app/data/uploads
+    VAS_STORAGE_ROOT=/app/data/uploads \
+    PYTHONPATH=/app/packages:/app
 
 COPY pyproject.toml README.md ./
 COPY packages ./packages
 COPY apps/api ./apps/api
+COPY apps/worker ./apps/worker
 COPY infra ./infra
 COPY examples ./examples
 

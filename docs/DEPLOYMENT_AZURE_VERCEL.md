@@ -36,6 +36,8 @@ az login
 ```
 *(Optional: pass `-MinReplicas 0` if you prefer scale-to-zero / \$0.00 credit usage instead of Always Warm ~\$1–\$3.50/week of student credit.)*
 
+The Container App starts `infra/azure/start-demo.sh`. It applies the Alembic migrations, then starts FastAPI and the durable worker in the same revision. Keep at least one replica running while judges test background work. The separately deployed API and worker in the Render blueprint keep their own entry points.
+
 Verify both endpoints printed by the script:
 - `https://<your-azure-fqdn>/health` → `{"status":"ok"}`
 - `https://<your-azure-fqdn>/ready` → `{"status":"ready"}`

@@ -1,6 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Play, ShieldCheck } from "lucide-react";
-import { api, ApiClientError } from "../lib/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { useVasStore } from "../stores/useVasStore";
+import { coreStateForOutcome, coreStateForRun, isRunTerminal } from "../lib/outcomes";
+import { api, ApiClientError, ApprovalRequiredError } from "../lib/api";
 import { Panel, StatusBadge } from "../components/ErrorBoundary";
 import { CoreState } from "../components/VasOrb";
 
@@ -21,6 +25,7 @@ export const IntegrationHubWorkspace: React.FC<SharedProps> = ({ onCoreState, on
   );
   const [loopResult, setLoopResult] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadAll = async () => {
     const [cat, inv] = await Promise.all([
@@ -32,10 +37,12 @@ export const IntegrationHubWorkspace: React.FC<SharedProps> = ({ onCoreState, on
   };
 
   useEffect(() => {
-    void loadAll();
+    void loadAll().catch((err) => setError(err instanceof Error ? err.message : "Unable to load integrations."));
   }, []);
 
   const runDynamicLoop = async () => {
+    if (loading) return;
+    setError(null);
     setLoading(true);
     onCoreState("executing_tools");
     try {
@@ -45,7 +52,11 @@ export const IntegrationHubWorkspace: React.FC<SharedProps> = ({ onCoreState, on
       setLoopResult(res);
       await loadAll();
       onRefreshApprovals();
-      onCoreState("completed");
+      onCoreState(Array.isArray(res.pending_approvals) && res.pending_approvals.length ? "awaiting_approval" : res.is_fixture ? "unverified" : coreStateForOutcome(res.outcome || "unverified"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Tool execution failed. Please retry.");
+      onCoreState(err instanceof ApprovalRequiredError ? "awaiting_approval" : "failed");
+      onRefreshApprovals();
     } finally {
       setLoading(false);
     }
@@ -62,6 +73,8 @@ export const IntegrationHubWorkspace: React.FC<SharedProps> = ({ onCoreState, on
         </p>
       </div>
 
+      {error && <p role="alert" className="text-xs text-[#E27D83]">{error}</p>}
+      {Array.isArray(loopResult?.pending_approvals) && loopResult.pending_approvals.length > 0 && <Link to="/app/trust" className="text-xs text-[#E1B36A] underline">Review pending actions in Trust & Approvals</Link>}
       <Panel
         title="Multi-Tool Execution Loop"
         subtitle="Dynamically select and invoke authorized tools with redacted argument tracing"
@@ -154,10 +167,26 @@ export const IntegrationHubWorkspace: React.FC<SharedProps> = ({ onCoreState, on
 // =========================================================================
 // Trust & Approvals Center (Single-Use Approvals & Tamper-Evident Ledger)
 // =========================================================================
-export const TrustCenterWorkspace: React.FC<SharedProps> = ({ onRefreshApprovals }) => {
+export const TrustCenterWorkspace: React.FC<SharedProps> = ({ onRefreshApprovals, onCoreState }) => {
+  const queryClient = useQueryClient();
+  const [deciding, setDeciding] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [approvals, setApprovals] = useState<Array<Record<string, unknown>>>([]);
   const [evidence, setEvidence] = useState<Record<string, unknown> | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const decisionLock = useRef(false);
+  const [resumedRunId, setResumedRunId] = useState<string | null>(null);
+  const resumedRun = useQuery<Record<string, unknown>>({
+    queryKey: ["run", resumedRunId],
+    queryFn: () => api.get(`/api/v1/runs/${encodeURIComponent(resumedRunId!)}`),
+    enabled: Boolean(resumedRunId),
+    refetchInterval: (query) => isRunTerminal(query.state.data?.status) ? false : 2000,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+  useEffect(() => {
+    if (resumedRun.data) onCoreState(coreStateForRun(resumedRun.data));
+  }, [resumedRun.data, onCoreState]);
 
   const load = async () => {
     const [appList, ev] = await Promise.all([
@@ -170,21 +199,45 @@ export const TrustCenterWorkspace: React.FC<SharedProps> = ({ onRefreshApprovals
   };
 
   useEffect(() => {
-    void load();
+    const refresh = () => {
+      if (document.visibilityState !== "hidden") void load().catch((err) => setError(err instanceof Error ? err.message : "Unable to load approvals."));
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 10000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, []);
 
   const decide = async (id: string, approve: boolean) => {
+    if (decisionLock.current) return;
+    decisionLock.current = true;
+    setDeciding(id);
+    setError(null);
     setFeedback(null);
+    setResumedRunId(null);
     try {
       const res = await api.post<Record<string, unknown>>(`/api/v1/approvals/${id}/decide`, {
         approve,
+        execute: approve,
+        execute_inline: false,
         reason: approve ? "Verified preview in Trust Center" : "Rejected by operator",
       });
-      setFeedback(`Approval ${id.slice(0, 8)} marked '${String(res.status)}'.`);
+      const linkedRun = approvals.find((approval) => approval.id === id)?.run_id;
+      if (typeof linkedRun === "string") {
+        setResumedRunId(linkedRun);
+        useVasStore.getState().setActiveRunId(linkedRun);
+      }
+      const execution = res.execution as Record<string, unknown> | null;
+      const outcome = execution?.outcome || res.outcome || res.resumed_run_status;
+      setFeedback(`Decision: ${String(res.status)}. ${res.requires_execution === true ? "Approval recorded; this operation still requires its own execution workflow." : outcome ? `Execution: ${String(outcome)}.` : approve ? "No completed execution was reported; check the linked run." : "The action was rejected."}`);
+      onCoreState(coreStateForOutcome(outcome || (approve ? "unverified" : "blocked")));
+      await queryClient.invalidateQueries({ queryKey: ["run"] });
+      await queryClient.invalidateQueries({ queryKey: ["system"] });
       await load();
     } catch (e) {
-      setFeedback(e instanceof ApiClientError ? e.message : "Approval decision failed");
-    }
+      setError(e instanceof ApiClientError ? e.message : "Approval decision failed. Please retry.");
+      onCoreState("failed");
+    } finally { decisionLock.current = false; setDeciding(null); }
   };
 
   const receipts = (evidence?.receipts as Array<Record<string, unknown>>) || [];
@@ -212,7 +265,16 @@ export const TrustCenterWorkspace: React.FC<SharedProps> = ({ onRefreshApprovals
         title="Approval Inbox"
         subtitle="Medium and high-risk actions pause until reviewed and consumed atomically"
       >
-        {feedback && <p className="mb-3 text-xs text-[#70C69B]">{feedback}</p>}
+        {error && <p role="alert" className="mb-3 text-xs text-[#E27D83]">{error}</p>}
+        {feedback && <div className="mb-3 space-y-1 text-xs text-[#A0A4AD]">
+          <p role="status">{feedback}</p>
+          <Link to="/app/personal" className="underline">View saved tasks</Link>
+        </div>}
+        {resumedRunId && <div className="mb-3 flex flex-wrap items-center gap-3 text-xs text-[#A0A4AD]">
+          <Link to="/app" className="underline">Open run controls and timeline</Link>
+          {resumedRun.data && <><StatusBadge value={String(resumedRun.data.status)} /><StatusBadge value={String(resumedRun.data.outcome || "unverified")} /></>}
+          {resumedRun.error && <span role="alert">Run status could not be refreshed. Open the run to retry.</span>}
+        </div>}
         {approvals.length === 0 ? (
           <p className="text-xs text-[#696E78]">No approval requests recorded yet.</p>
         ) : (
@@ -267,13 +329,15 @@ export const TrustCenterWorkspace: React.FC<SharedProps> = ({ onRefreshApprovals
                   <div className="mt-3 flex gap-2">
                     <button
                       type="button"
+                      disabled={deciding !== null}
                       onClick={() => void decide(String(a.id), true)}
                       className="rounded-md bg-[#70C69B] px-3 py-1.5 text-xs font-medium text-[#0B0C0E] transition-opacity hover:opacity-90"
                     >
-                      Approve & execute once
+                      {deciding === a.id ? "Applying decision…" : "Approve & execute"}
                     </button>
                     <button
                       type="button"
+                      disabled={deciding !== null}
                       onClick={() => void decide(String(a.id), false)}
                       className="rounded-md border border-[#E27D83]/40 px-3 py-1.5 text-xs text-[#E27D83] hover:bg-[#E27D83]/10"
                     >
@@ -289,7 +353,7 @@ export const TrustCenterWorkspace: React.FC<SharedProps> = ({ onRefreshApprovals
 
       <Panel
         title={`Evidence Ledger (${receipts.length})`}
-        subtitle={String(evidence?.trust_note || "Cryptographically chained receipts for verified tool runs")}
+        subtitle={String(evidence?.trust_note || "Execution receipts and their recorded verification outcomes")}
       >
         {receipts.length === 0 ? (
           <p className="text-xs text-[#696E78]">No evidence receipts recorded yet.</p>

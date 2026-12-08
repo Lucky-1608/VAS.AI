@@ -26,7 +26,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging("DEBUG" if settings.debug else "INFO")
     settings.ensure_storage_root()
-    await create_all_tables()
+    if settings.env != "production":
+        await create_all_tables()
     if settings.allow_seed_users:
         factory = get_session_factory()
         async with factory() as db:
@@ -58,8 +59,17 @@ def create_app() -> FastAPI:
         cid = request.headers.get("X-Correlation-ID") or str(uuid.uuid4())
         token = correlation_id_var.set(cid)
         try:
+            origin = request.headers.get("origin")
+            if request.method not in {"GET", "HEAD", "OPTIONS"} and origin and origin not in settings.cors_origin_list:
+                return JSONResponse(status_code=403, content=error_envelope("origin_not_allowed", "Request origin is not allowed."))
             content_length = request.headers.get("content-length")
-            if content_length and int(content_length) > settings.max_request_bytes:
+            try:
+                length = int(content_length) if content_length else 0
+            except ValueError:
+                return JSONResponse(status_code=400, content=error_envelope("invalid_content_length", "Invalid Content-Length header."))
+            if length < 0:
+                return JSONResponse(status_code=400, content=error_envelope("invalid_content_length", "Invalid Content-Length header."))
+            if length > settings.max_request_bytes:
                 return JSONResponse(
                     status_code=413,
                     content=error_envelope("payload_too_large", "Request body exceeds configured size limit."),

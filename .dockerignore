@@ -8,7 +8,6 @@ data/
 *.db
 *.sqlite
 *.sqlite3
-apps/web/
 tests/
 docs/
 evaluations/
@@ -17,5 +16,5 @@ evaluations/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
-node_modules/
-dist/
+**/node_modules
+**/dist

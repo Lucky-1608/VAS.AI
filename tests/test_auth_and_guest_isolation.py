@@ -185,7 +185,8 @@ async def test_unauthenticated_protection_and_cross_user_isolation(test_env: dic
     u2_convs = (await client.get("/api/v1/brain/conversations", headers=h2)).json()
     assert all(c["id"] != conv_id for c in u2_convs)
 
-    u2_conv_msgs = await client.get(f"/api/v1/brain/conversations/{conv_id}/messages", headers=h2)
+    assert (await client.get(f"/api/v1/brain/conversations/{conv_id}", headers=h1)).status_code == 200
+    u2_conv_msgs = await client.get(f"/api/v1/brain/conversations/{conv_id}", headers=h2)
     assert u2_conv_msgs.status_code == 404
 
     u2_mems = (await client.get("/api/v1/personal/memories", headers=h2)).json()
@@ -247,5 +248,34 @@ async def test_isolated_guest_demo_sandbox_permissions_and_budget(test_env: dict
     # Guest execution budget enforces 429 once exhausted
     g1_user_id = g1_data["user"]["id"]
     deps._guest_request_counts[g1_user_id] = deps.GUEST_REQUEST_BUDGET
-    over_budget = await client.get("/api/v1/brain/conversations", headers=h_g1)
+    # Passive history/progress polling must not consume or be blocked by the action budget.
+    assert (await client.get("/api/v1/brain/conversations", headers=h_g1)).status_code == 200
+    over_budget = await client.post("/api/v1/brain/interact", headers=h_g1, json={"message": "Calculate 17 * 19"})
     assert over_budget.status_code == 429
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approve", [True, False])
+async def test_guest_can_review_own_sandbox_task_and_read_saved_result(test_env, approve):
+    client = test_env["client"]
+    session = (await client.post("/api/v1/auth/demo-session")).json()
+    headers = {"Authorization": f"Bearer {session['access_token']}"}
+    restored = await client.get("/api/v1/auth/session")
+    assert restored.json()["user"]["id"] == session["user"]["id"]
+    title = "Review drainage inspection notes"
+    proposed = await client.post("/api/v1/tools/execute", headers=headers, json={
+        "tool_name": "task_mutate", "arguments": {"action": "create", "title": title},
+    })
+    assert proposed.status_code == 202
+    approval_id = proposed.json()["error"]["details"]["approval_id"]
+    before = (await client.get("/api/v1/personal/tasks", headers=headers)).json()
+    assert all(task["title"] != title for task in before)
+    decision = await client.post(f"/api/v1/approvals/{approval_id}/decide", headers=headers,
+                                 json={"approve": approve, "execute": True})
+    assert decision.status_code == 200, decision.text
+    if approve:
+        assert decision.json()["execution"]["outcome"] == "verified"
+    else:
+        assert decision.json()["status"] == "rejected"
+    after = (await client.get("/api/v1/personal/tasks", headers=headers)).json()
+    assert sum(task["title"] == title for task in after) == int(approve)

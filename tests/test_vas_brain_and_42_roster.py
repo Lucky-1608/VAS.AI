@@ -135,7 +135,8 @@ async def test_invoice_endpoint_anomalies_and_evaluation_harness(test_env):
 
     # Anomaly endpoint (Demo 4)
     ds_list = (await client.get("/api/v1/analytics/datasets", headers=headers)).json()
-    an = await client.get(f"/api/v1/analytics/datasets/{ds_list[0]['id']}/anomalies", headers=headers)
+    seeded = next(row for row in ds_list if row["table_name"] == "agency_sales_metrics" and row["profile"].get("synthetic"))
+    an = await client.get(f"/api/v1/analytics/datasets/{seeded['id']}/anomalies", headers=headers)
     assert an.status_code == 200
     assert len(an.json()["missing_value_warnings"]) >= 1
 
