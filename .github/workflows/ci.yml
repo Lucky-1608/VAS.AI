@@ -1,0 +1,50 @@
+name: VAS OS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: vas
+          POSTGRES_PASSWORD: vas_test_password
+          POSTGRES_DB: vas_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[dev]"
+      - run: ruff check packages apps tests
+      - name: Run migrations and pytest against PostgreSQL
+        env:
+          VAS_DATABASE_URL: postgresql+asyncpg://vas:vas_test_password@localhost:5432/vas_test
+          VAS_TEST_DATABASE_URL: postgresql+asyncpg://vas:vas_test_password@localhost:5432/vas_test
+        run: |
+          alembic -c infra/alembic.ini upgrade head
+          pytest -v
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - working-directory: apps/web
+        run: |
+          npm ci
+          npm run build

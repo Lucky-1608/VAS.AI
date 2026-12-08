@@ -1,0 +1,7 @@
+# VAS Known Limitations (`docs/KNOWN_LIMITATIONS.md`)
+
+1. **PostgreSQL Live Container**: Docker Desktop daemon was stopped in this build workstation, so automated `pytest` and `alembic upgrade head` runs executed against ephemeral `aiosqlite` by default. Start Docker Desktop (`docker compose -f infra/docker-compose.yml up -d postgres`) and set `VAS_TEST_DATABASE_URL=postgresql+asyncpg://vas:vas_dev_password@localhost:5432/vas_os` to verify against live PostgreSQL.
+2. **Live Model Inference**: Ollama and cloud provider adapters are implemented and tested via explicit fake fixtures (`is_fixture=True`); live inference remains `unverified` until local Ollama or cloud credentials are configured in `.env`. OpenCode remains disabled until an official API contract is verified.
+3. **Optional Speech & OCR Weights**: PDF extraction (`pypdf`), image inspection (`Pillow`, EXIF stripping), and browser Web Speech API push-to-talk/text-fallback work out of the box. Optional local weights (`faster-whisper`, `Kokoro`/`Piper`, `PaddleOCR`) are not bundled in Git.
+4. **Public Cloud Hosting**: No paid cloud resources were provisioned without authorization; Docker Compose & CI configs are ready for operator-authorized deployment.
+5. **Playwright Live E2E**: Frontend TypeScript typecheck and Vite production bundle are verified (`npm run build`); full Playwright browser E2E requires running the API + browser binary.

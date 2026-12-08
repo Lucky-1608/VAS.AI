@@ -1,0 +1,12 @@
+month,region,service_line,deals_closed,revenue_usd,cost_usd,avg_onboarding_days
+2026-07,North America,AI Agents,4,48000,21000,9.5
+2026-07,Europe,Web Platform,3,27000,14500,11.0
+2026-08,North America,AI Agents,5,62500,26000,8.2
+2026-08,Europe,AI Agents,2,26000,12000,10.5
+2026-08,APAC,Web Platform,4,32000,16000,12.0
+2026-09,North America,AI Agents,6,78000,31000,7.4
+2026-09,Europe,Web Platform,4,38000,18500,9.8
+2026-09,APAC,AI Agents,3,39000,17500,8.9
+2026-10,North America,Web Platform,5,45000,21000,10.1
+2026-10,Europe,AI Agents,4,54000,23500,8.0
+2026-10,APAC,AI Agents,2,28000,13000,

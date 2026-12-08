@@ -1,0 +1,117 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+@layer base {
+  :root,
+  [data-accent="violet"] {
+    --vas-bg-main: #0b0c0e;
+    --vas-bg-secondary: #111214;
+    --vas-surface: #17181b;
+    --vas-surface-interactive: #202126;
+    --vas-border-subtle: #27292e;
+    --vas-border-strong: #373a40;
+    --vas-text-primary: #f0f1f3;
+    --vas-text-secondary: #a0a4ad;
+    --vas-text-muted: #696e78;
+    --vas-accent: #9b8afb;
+    --vas-info: #81b4e8;
+    --vas-success: #70c69b;
+    --vas-warning: #e1b36a;
+    --vas-error: #e27d83;
+  }
+
+  [data-accent="cyan"] {
+    --vas-accent: #81b4e8;
+  }
+
+  [data-accent="blue"] {
+    --vas-accent: #7da2f7;
+  }
+
+  html,
+  body {
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background-color: var(--vas-bg-main);
+    color: var(--vas-text-primary);
+    overflow-x: hidden;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .font-brand {
+    font-family: "Space Grotesk", "Inter", sans-serif;
+    letter-spacing: -0.025em;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  }
+
+  input[type="checkbox"] {
+    accent-color: var(--vas-accent);
+  }
+
+  *:focus-visible {
+    outline: 1.5px solid var(--vas-accent);
+    outline-offset: 2px;
+  }
+
+  /* Quiet dark scrollbars matching Linear / Raycast aesthetic (eliminates bright OS scrollbars) */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #27292e transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: #27292e;
+    border-radius: 3px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: #373a40;
+  }
+}
+
+.react-flow__controls button {
+  background-color: #17181b !important;
+  color: #f0f1f3 !important;
+  border-color: #27292e !important;
+}
+
+.react-flow__attribution {
+  display: none;
+}
+
+@keyframes vas-breathe {
+  0%,
+  100% {
+    transform: scale(0.985);
+    opacity: 0.86;
+  }
+  50% {
+    transform: scale(1.015);
+    opacity: 1;
+  }
+}
+
+.vas-quiet-breathe {
+  animation: vas-breathe 5.5s ease-in-out infinite;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vas-quiet-breathe {
+    animation: none !important;
+  }
+}

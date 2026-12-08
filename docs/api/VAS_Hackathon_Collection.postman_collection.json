@@ -1,0 +1,385 @@
+{
+  "info": {
+    "name": "VAS — Autonomous Multi-Agent Intelligence Platform API",
+    "description": "Sanitized Postman v2.1 collection covering all AI Agents Hackathon requirements: Auth, Unified Brain Conversation, Goals & Plans, Durable Runs & Cancellation, Real Tools, Multi-Agent Collaboration, Approvals & Rejection, Memory, Research, Analytics, Automation, Developer Review, Multimodal, and Health.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{access_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "01. System Health & Model Diagnostics",
+      "item": [
+        {
+          "name": "Health Check (/healthz)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{base_url}}/healthz"
+          }
+        },
+        {
+          "name": "Readiness Check (/readyz)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": "{{base_url}}/readyz"
+          }
+        },
+        {
+          "name": "Model Gateway Diagnostics",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/models/diagnostics"
+          }
+        },
+        {
+          "name": "Discover Oracle Ollama Models (Admin/Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/models/oracle/discover"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02. Authentication",
+      "item": [
+        {
+          "name": "Login (Stores access_token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "if (j.access_token) pm.environment.set('access_token', j.access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{demo_email}}\",\n  \"password\": \"{{demo_password}}\",\n  \"tenant_slug\": \"{{tenant_slug}}\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Current Actor (/auth/me)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/auth/me"
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03. Unified VAS Brain Conversation",
+      "item": [
+        {
+          "name": "Interact — Direct Deterministic Calculation",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"calculate (120 + 35 + 45) * 2\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/brain/interact"
+          }
+        },
+        {
+          "name": "Interact — Conversational LLM (Oracle Ollama)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"Explain the difference between a DAG planner and a ReAct loop in two sentences.\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/brain/interact"
+          }
+        },
+        {
+          "name": "List Persisted Conversations",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/conversations"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04. Goal Submission, Plan Generation & Durable Execution",
+      "item": [
+        {
+          "name": "Create Goal & Generate Structured Plan",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.goal && j.goal.id) pm.environment.set('goal_id', j.goal.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Hackathon launch readiness & budget\",\n  \"prompt\": \"Read hackathon requirements, inspect open tasks, and calculate budget 120 + 35 + 45.\",\n  \"domain\": \"autonomous\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/goals"
+          }
+        },
+        {
+          "name": "Start Durable Workflow Run",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (j.id) pm.environment.set('run_id', j.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"plan_version\": 1,\n  \"execute_inline\": true\n}"
+            },
+            "url": "{{base_url}}/api/v1/goals/{{goal_id}}/start"
+          }
+        },
+        {
+          "name": "Cancel Running / Pending Workflow",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/runs/{{run_id}}/cancel"
+          }
+        }
+      ]
+    },
+    {
+      "name": "05. Real Tool Execution & Inspection",
+      "item": [
+        {
+          "name": "List Actor-Filtered Tools & MCP/REST Allowlist",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/tools"
+          }
+        },
+        {
+          "name": "Dynamic Multi-Tool Function-Calling Loop (3+ Real Tools)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"goal_prompt\": \"Check hackathon requirements document, lookup open tasks, and calculate budget 120 + 35 + 45.\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/tools/loop"
+          }
+        },
+        {
+          "name": "List Redacted Tool Invocations",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/tools/invocations"
+          }
+        }
+      ]
+    },
+    {
+      "name": "06. Multi-Agent Collaboration",
+      "item": [
+        {
+          "name": "List 42-Role Specialist Registry",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/agents/roster"
+          }
+        },
+        {
+          "name": "Run Planner -> Specialist -> Reviewer Collaboration",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"goal_prompt\": \"Analyze hackathon requirements document, check open persisted tasks, and compute budget total 120 + 35 + 45.\",\n  \"max_turns\": 6,\n  \"seed_draft_defect\": true\n}"
+            },
+            "url": "{{base_url}}/api/v1/agents/collaborate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "07. Human Approvals & Tamper-Evident Evidence",
+      "item": [
+        {
+          "name": "Create Protected Action Approval Request (Medium Risk)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "const id = (j.error && j.error.details && j.error.details.approval_id) || j.approval_id;",
+                  "if (id) pm.environment.set('approval_id', id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tool_name\": \"task_mutate\",\n  \"arguments\": {\n    \"action\": \"create\",\n    \"title\": \"Finalize public hackathon demo\",\n    \"priority\": 1,\n    \"estimated_minutes\": 30\n  }\n}"
+            },
+            "url": "{{base_url}}/api/v1/tools/execute"
+          }
+        },
+        {
+          "name": "List Pending Approvals (with Risk, Reversibility, Consequences)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/approvals"
+          }
+        },
+        {
+          "name": "Reject Approval (Prevents Execution)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approve\": false,\n  \"reason\": \"Rejected during compliance verification\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/approvals/{{approval_id}}/decide"
+          }
+        },
+        {
+          "name": "Verify Hash-Chained Evidence Ledger",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/evidence"
+          }
+        }
+      ]
+    },
+    {
+      "name": "08. Personal Memory, Research, Analytics & Automation",
+      "item": [
+        {
+          "name": "Create Confirmed User Memory",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"memory_type\": \"preference\",\n  \"key\": \"summary_style\",\n  \"content\": \"Prefer structured bullet summaries with citations.\",\n  \"user_confirmed\": true,\n  \"consent_granted\": true\n}"
+            },
+            "url": "{{base_url}}/api/v1/personal/memories"
+          }
+        },
+        {
+          "name": "List User Memories",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/personal/memories"
+          }
+        },
+        {
+          "name": "Run Cited Research Session",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"Compare Llama 3.1 8B VRAM & context window limits between public docs and our local synthetic server spec.\",\n  \"audience\": \"developer\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/research/sessions"
+          }
+        },
+        {
+          "name": "List Analytics Datasets",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const arr = pm.response.json();",
+                  "if (Array.isArray(arr) && arr.length) pm.environment.set('dataset_id', arr[0].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/analytics/datasets"
+          }
+        },
+        {
+          "name": "Run Read-Only Analytics SQL Query",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"dataset_id\": \"{{dataset_id}}\",\n  \"question\": \"Show total revenue_usd by region\"\n}"
+            },
+            "url": "{{base_url}}/api/v1/analytics/query"
+          }
+        },
+        {
+          "name": "Validate Invoice Workflow (PO Cap Escalation)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"idempotency_key\": \"postman-inv-001\",\n  \"raw_text\": \"Vendor: CloudCore Labs\\nInvoice #INV-2026-99\\nAmount: $14,500.00\\nDue: 2026-12-25\",\n  \"authorized_po_limit_usd\": 10000\n}"
+            },
+            "url": "{{base_url}}/api/v1/automation/invoices"
+          }
+        }
+      ]
+    }
+  ]
+}

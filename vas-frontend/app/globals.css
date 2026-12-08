@@ -1,0 +1,153 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+@source "../node_modules/streamdown/dist/*.js";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: 'Geist', 'Geist Fallback', ui-sans-serif, system-ui;
+  --font-mono: 'Geist Mono', 'Geist Mono Fallback', ui-monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-interactive: var(--interactive);
+  --color-card: var(--elevated);
+  --color-card-foreground: var(--foreground);
+  --color-popover: var(--elevated);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--interactive);
+  --color-secondary-foreground: var(--foreground);
+  --color-muted: var(--surface);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-accent: var(--interactive);
+  --color-accent-foreground: var(--foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--border-strong);
+  --color-ring: var(--primary);
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+
+  --ease-out-quiet: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root {
+  color-scheme: dark;
+  /* Graphite foundation */
+  --background: #0b0c0e;
+  --surface: #111214;
+  --elevated: #17181b;
+  --interactive: #202126;
+  --border: #27292e;
+  --border-strong: #373a40;
+  /* Text */
+  --foreground: #f0f1f3;
+  --muted-foreground: #a0a4ad;
+  --subtle-foreground: #7c818b;
+  /* Accent (used only for meaningful state) */
+  --primary: #a89afc;
+  --primary-foreground: #0b0c0e;
+  /* Semantic state */
+  --info: #81b4e8;
+  --success: #70c69b;
+  --warning: #e1b36a;
+  --destructive: #e27d83;
+  --radius: 8px;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/60;
+  }
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  body {
+    @apply bg-background text-foreground font-sans;
+    font-feature-settings: 'ss01', 'cv11';
+  }
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 35%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+.vas-prose {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--foreground);
+}
+.vas-prose p {
+  margin: 0.6em 0;
+}
+.vas-prose :is(h1, h2, h3) {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 1.2em 0 0.4em;
+}
+.vas-prose h1 {
+  font-size: 1.15rem;
+}
+.vas-prose h2 {
+  font-size: 1.05rem;
+}
+.vas-prose h3 {
+  font-size: 0.95rem;
+}
+.vas-prose :is(ul, ol) {
+  padding-left: 1.25em;
+  margin: 0.6em 0;
+}
+.vas-prose ul {
+  list-style: disc;
+}
+.vas-prose ol {
+  list-style: decimal;
+}
+.vas-prose li {
+  margin: 0.25em 0;
+}
+.vas-prose a {
+  color: var(--info);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.vas-prose :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--interactive);
+}
+.vas-prose table {
+  font-size: 0.9em;
+}
