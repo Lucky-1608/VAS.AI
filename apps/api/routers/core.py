@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from vas_core.agents.roster import list_agent_specs
 from vas_core.auth.security import ActorContext
@@ -26,9 +26,10 @@ from vas_core.db.models import (
     Run,
     RunStep,
     ToolInvocation,
+    User,
 )
 from vas_core.db.repository import get_scoped_or_404
-from vas_core.errors import ApprovalRequiredError, PolicyBlockedError
+from vas_core.errors import ApprovalRequiredError, ForbiddenError, PolicyBlockedError
 from vas_core.runtime.planner import PlanStepSpec
 
 from apps.api.deps import ServiceContainer, get_current_actor, get_services
@@ -52,7 +53,7 @@ async def model_diagnostics(
     actor: ActorContext = Depends(get_current_actor),
     svc: ServiceContainer = Depends(get_services),
 ) -> dict[str, Any]:
-    actor.require_permission("models:read")
+    actor.require_permission("models:diagnostics")
     return await svc.gateway.diagnostics()
 
 
@@ -106,6 +107,8 @@ async def update_model_config(
 class ApprovalDecisionRequest(BaseModel):
     approve: bool
     reason: str = Field(default="", max_length=500)
+    execute: bool = False
+    execute_inline: bool = True
 
 
 @router.get("/approvals")
@@ -116,6 +119,8 @@ async def list_approvals(
     svc: ServiceContainer = Depends(get_services),
 ) -> list[dict[str, Any]]:
     stmt = select(ApprovalRequest).where(ApprovalRequest.tenant_id == actor.tenant_id)
+    if not actor.has_permission("audit:read"):
+        stmt = stmt.where(ApprovalRequest.requester_id == actor.user_id)
     if status:
         stmt = stmt.where(ApprovalRequest.status == status)
     stmt = stmt.order_by(ApprovalRequest.created_at.desc()).limit(100)
@@ -176,17 +181,59 @@ async def decide_approval(
 ) -> dict[str, Any]:
     req = await svc.approvals.decide(db, actor=actor, approval_id=approval_id, approve=body.approve, reason=body.reason)
     resumed_run_status = None
+    execution = None
+    requires_execution = False
+    owner = await get_scoped_or_404(db, User, tenant_id=actor.tenant_id, record_id=req.requester_id)
+    if not owner.is_active:
+        raise ForbiddenError("The requester is no longer active")
+    requester = ActorContext(
+        user_id=owner.id, tenant_id=owner.tenant_id, email=owner.email,
+        role=owner.role, timezone=owner.timezone, customer_id=owner.customer_id,
+        is_guest=bool(owner.is_guest),
+    )
     if body.approve and req.run_id and req.step_id:
         run = await svc.run_executor.resume_after_approval(
-            db, actor=actor, run_id=req.run_id, step_id=req.step_id, approval_id=req.id
+            db, actor=requester, run_id=req.run_id, step_id=req.step_id, approval_id=req.id,
+            execute_inline=body.execute_inline,
         )
         resumed_run_status = run.status
+    elif body.approve and body.execute:
+        spec = svc.registry.get(req.tool_name)
+        if spec and spec.side_effect_level in {"read_only", "reversible_internal"}:
+            payload = req.canonical_payload_json or {}
+            result = await svc.tool_executor.execute(
+                db, actor=requester, tool_name=req.tool_name,
+                arguments=payload.get("arguments", {}), approval_id=req.id,
+            )
+            execution = result.__dict__
+        else:
+            # Domain-specific writes retain their own explicit apply contract.
+            requires_execution = True
+    elif body.approve:
+        requires_execution = True
+    elif req.run_id and req.step_id:
+        run = await get_scoped_or_404(db, Run, tenant_id=actor.tenant_id, record_id=req.run_id)
+        step = await get_scoped_or_404(db, RunStep, tenant_id=actor.tenant_id, record_id=req.step_id)
+        if step.run_id == run.id and step.status == "awaiting_approval":
+            step.status = "blocked"
+            step.outcome = "blocked"
+            step.error_message = "The requested action was rejected by the reviewer."
+            await svc.run_executor.append_event(
+                db, tenant_id=actor.tenant_id, run_id=run.id, step_key=step.step_key,
+                event_type="approval.rejected", actor_role=actor.role,
+                payload={"approval_id": req.id, "reason": body.reason},
+            )
+            await svc.run_executor._finalize_run(db, run)
+            resumed_run_status = run.status
     await db.commit()
     return {
         "id": req.id,
         "status": req.status,
         "decided_by": req.decided_by,
         "resumed_run_status": resumed_run_status,
+        "execution": execution,
+        "outcome": execution["outcome"] if execution else None,
+        "requires_execution": requires_execution,
     }
 
 
@@ -202,6 +249,15 @@ async def list_evidence(
         .order_by(EvidenceReceipt.created_at.desc())
         .limit(100)
     )
+    if not actor.has_permission("audit:read"):
+        stmt = stmt.where(or_(
+            EvidenceReceipt.tool_invocation_id.in_(select(ToolInvocation.id).where(
+                ToolInvocation.tenant_id == actor.tenant_id, ToolInvocation.actor_id == actor.user_id)),
+            EvidenceReceipt.approval_id.in_(select(ApprovalRequest.id).where(
+                ApprovalRequest.tenant_id == actor.tenant_id, ApprovalRequest.requester_id == actor.user_id)),
+            EvidenceReceipt.run_id.in_(select(Run.id).where(
+                Run.tenant_id == actor.tenant_id, Run.user_id == actor.user_id)),
+        ))
     rows = list((await db.execute(stmt)).scalars().all())
     chain_valid, chain_count = await svc.approvals.verify_chain(db, tenant_id=actor.tenant_id)
     return {
@@ -305,6 +361,9 @@ async def run_tool_loop(
         "provider": res.provider,
         "model": res.model,
         "is_fixture": res.is_fixture,
+        "degraded": res.degraded,
+        "model_provenance": res.model_provenance,
+        "verification_status": "unverified",
         "pending_approvals": res.pending_approvals,
         "tool_calls": [tc.__dict__ for tc in res.tool_calls],
     }
@@ -361,6 +420,7 @@ class StartRunRequest(BaseModel):
     plan_version: int | None = None
     execute_inline: bool = True
     inject_failure_step_key: str | None = None
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 @router.post("/goals")
@@ -395,6 +455,7 @@ async def create_goal(
             "summary": plan.summary,
             "steps": plan.steps_json,
             "clarifications_needed": plan.clarifications_needed,
+            **plan.provenance_json,
         },
     }
 
@@ -407,7 +468,7 @@ async def list_goals(
     rows = list(
         (
             await db.execute(
-                select(Goal).where(Goal.tenant_id == actor.tenant_id).order_by(Goal.created_at.desc()).limit(50)
+                select(Goal).where(Goal.tenant_id == actor.tenant_id, Goal.user_id == actor.user_id).order_by(Goal.created_at.desc()).limit(50)
             )
         ).scalars().all()
     )
@@ -435,6 +496,8 @@ async def list_goals(
                     "version": plan.version,
                     "summary": plan.summary,
                     "steps": plan.steps_json,
+                    "clarifications_needed": plan.clarifications_needed,
+                    **plan.provenance_json,
                 }
                 if plan
                 else None,
@@ -458,6 +521,7 @@ async def edit_goal_plan(
         "version": plan.version,
         "summary": plan.summary,
         "steps": plan.steps_json,
+        **plan.provenance_json,
     }
 
 
@@ -469,8 +533,9 @@ async def start_goal_run(
     db: AsyncSession = Depends(get_db),
     svc: ServiceContainer = Depends(get_services),
 ) -> dict[str, Any]:
-    run = await svc.run_executor.start_run(db, actor=actor, goal_id=goal_id, plan_version=body.plan_version)
-    if body.execute_inline:
+    run = await svc.run_executor.start_run(db, actor=actor, goal_id=goal_id, plan_version=body.plan_version,
+                                         idempotency_key=body.idempotency_key)
+    if body.execute_inline and run.status == "running":
         run = await svc.run_executor.run_until_settled(
             db,
             actor=actor,
@@ -489,7 +554,7 @@ async def list_runs(
     rows = list(
         (
             await db.execute(
-                select(Run).where(Run.tenant_id == actor.tenant_id).order_by(Run.created_at.desc()).limit(50)
+                select(Run).where(Run.tenant_id == actor.tenant_id, Run.user_id == actor.user_id).order_by(Run.created_at.desc()).limit(50)
             )
         ).scalars().all()
     )
@@ -501,6 +566,8 @@ async def list_runs(
             "status": r.status,
             "outcome": r.outcome,
             "replan_count": r.replan_count,
+            "retry_count": int(r.report_json.get("retry_count", 0)),
+            **{key: r.report_json.get(key) for key in ("provider", "model", "is_fixture", "degraded", "model_provenance")},
             "final_summary": r.final_summary,
             "report": r.report_json,
             "created_at": r.created_at.isoformat(),
@@ -515,7 +582,7 @@ async def get_run_detail(
     actor: ActorContext = Depends(get_current_actor),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    run = await get_scoped_or_404(db, Run, tenant_id=actor.tenant_id, record_id=run_id)
+    run = await get_scoped_or_404(db, Run, tenant_id=actor.tenant_id, record_id=run_id, user_id=actor.user_id)
     steps = list(
         (
             await db.execute(
@@ -544,6 +611,8 @@ async def get_run_detail(
         "status": run.status,
         "outcome": run.outcome,
         "replan_count": run.replan_count,
+        "retry_count": int(run.report_json.get("retry_count", 0)),
+        **{key: run.report_json.get(key) for key in ("provider", "model", "is_fixture", "degraded", "model_provenance")},
         "cancel_requested": run.cancel_requested,
         "final_summary": run.final_summary,
         "report": run.report_json,
@@ -612,7 +681,7 @@ async def rerun_goal(
     db: AsyncSession = Depends(get_db),
     svc: ServiceContainer = Depends(get_services),
 ) -> dict[str, Any]:
-    prev = await get_scoped_or_404(db, Run, tenant_id=actor.tenant_id, record_id=run_id)
+    prev = await get_scoped_or_404(db, Run, tenant_id=actor.tenant_id, record_id=run_id, user_id=actor.user_id)
     fresh = await svc.run_executor.start_run(db, actor=actor, goal_id=prev.goal_id, plan_version=prev.plan_version)
     fresh = await svc.run_executor.run_until_settled(db, actor=actor, run_id=fresh.id)
     await db.commit()
@@ -627,7 +696,7 @@ async def stream_run_events(
     db: AsyncSession = Depends(get_db),
     svc: ServiceContainer = Depends(get_services),
 ) -> StreamingResponse:
-    await get_scoped_or_404(db, Run, tenant_id=actor.tenant_id, record_id=run_id)
+    await get_scoped_or_404(db, Run, tenant_id=actor.tenant_id, record_id=run_id, user_id=actor.user_id)
     events = await svc.run_executor.get_events_since(db, tenant_id=actor.tenant_id, run_id=run_id, cursor=cursor)
 
     async def _gen():

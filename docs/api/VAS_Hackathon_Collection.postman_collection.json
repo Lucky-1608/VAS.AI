@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "VAS — Autonomous Multi-Agent Intelligence Platform API",
-    "description": "Sanitized Postman v2.1 collection covering all AI Agents Hackathon requirements: Auth, Unified Brain Conversation, Goals & Plans, Durable Runs & Cancellation, Real Tools, Multi-Agent Collaboration, Approvals & Rejection, Memory, Research, Analytics, Automation, Developer Review, Multimodal, and Health.",
+    "description": "Sanitized Postman v2.1 collection for an isolated, seeded VAS environment. Run folders in order with a configured local demo password. Uses real persisted local services; provider-dependent text can be a labeled fake fixture. Optional model diagnostics are skipped unless run_live_provider_checks=true. Never interpret fixture results as external integration evidence. Every request asserts response status and a contract or result.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -16,37 +16,53 @@
   },
   "item": [
     {
-      "name": "01. System Health & Model Diagnostics",
+      "name": "01. Public Health & Readiness",
       "item": [
         {
-          "name": "Health Check (/healthz)",
+          "name": "Health Check (/health)",
           "request": {
-            "auth": { "type": "noauth" },
+            "auth": {
+              "type": "noauth"
+            },
             "method": "GET",
-            "url": "{{base_url}}/healthz"
-          }
+            "url": "{{base_url}}/health"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Minimal liveness response', () => pm.expect(j).to.eql({status: 'ok'}));"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Readiness Check (/readyz)",
+          "name": "Readiness Check (/ready)",
           "request": {
-            "auth": { "type": "noauth" },
+            "auth": {
+              "type": "noauth"
+            },
             "method": "GET",
-            "url": "{{base_url}}/readyz"
-          }
-        },
-        {
-          "name": "Model Gateway Diagnostics",
-          "request": {
-            "method": "GET",
-            "url": "{{base_url}}/api/v1/models/diagnostics"
-          }
-        },
-        {
-          "name": "Discover Oracle Ollama Models (Admin/Manager)",
-          "request": {
-            "method": "POST",
-            "url": "{{base_url}}/api/v1/models/oracle/discover"
-          }
+            "url": "{{base_url}}/ready"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Database ready', () => pm.expect(j).to.eql({status: 'ready'}));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -63,15 +79,24 @@
                 "exec": [
                   "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
-                  "if (j.access_token) pm.environment.set('access_token', j.access_token);"
+                  "pm.test('Session tokens returned', () => { pm.expect(j.access_token).to.be.a('string').and.not.empty; pm.expect(j.refresh_token).to.be.a('string').and.not.empty; });",
+                  "pm.environment.set('access_token', j.access_token);",
+                  "pm.environment.set('refresh_token', j.refresh_token);"
                 ]
               }
             }
           ],
           "request": {
-            "auth": { "type": "noauth" },
+            "auth": {
+              "type": "noauth"
+            },
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{demo_email}}\",\n  \"password\": \"{{demo_password}}\",\n  \"tenant_slug\": \"{{tenant_slug}}\"\n}"
@@ -84,14 +109,20 @@
           "request": {
             "method": "GET",
             "url": "{{base_url}}/api/v1/auth/me"
-          }
-        },
-        {
-          "name": "Logout",
-          "request": {
-            "method": "POST",
-            "url": "{{base_url}}/api/v1/auth/logout"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Authenticated expected actor', () => pm.expect(j.email).to.eql(pm.environment.get('demo_email')));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -102,32 +133,83 @@
           "name": "Interact — Direct Deterministic Calculation",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"message\": \"calculate (120 + 35 + 45) * 2\"\n}"
             },
             "url": "{{base_url}}/api/v1/brain/interact"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Verified deterministic result is 400', () => { pm.expect(j.mode).to.eql('direct'); pm.expect(j.verification_status).to.eql('verified'); pm.expect(j.tool_traces[0].output.result).to.eql(400); });",
+                  "pm.test('Conversation persisted', () => pm.expect(j.conversation_id).to.be.a('string').and.not.empty);",
+                  "pm.environment.set('conversation_id', j.conversation_id);"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Interact — Conversational LLM (Oracle Ollama)",
+          "name": "Interact — Conversational Model (Fixture or Configured Provider)",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"message\": \"Explain the difference between a DAG planner and a ReAct loop in two sentences.\"\n}"
+              "raw": "{\n  \"message\": \"Explain the difference between a DAG planner and a ReAct loop in two sentences.\",\n  \"mode_override\": \"conversational\"\n}"
             },
             "url": "{{base_url}}/api/v1/brain/interact"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Conversational reply has provider provenance', () => { pm.expect(j.mode).to.eql('conversational'); pm.expect(j.reply).to.be.a('string').and.not.empty; pm.expect(j.artifacts.provider).to.be.a('string').and.not.empty; pm.expect(j.artifacts.is_fixture).to.be.a('boolean'); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "List Persisted Conversations",
           "request": {
             "method": "GET",
-            "url": "{{base_url}}/api/v1/conversations"
-          }
+            "url": "{{base_url}}/api/v1/brain/conversations"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Created conversation is visible', () => { pm.expect(j).to.be.an('array'); pm.expect(j.map(c => c.id)).to.include(pm.environment.get('conversation_id')); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -142,15 +224,22 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
-                  "if (j.goal && j.goal.id) pm.environment.set('goal_id', j.goal.id);"
+                  "pm.test('Persisted goal and executable plan', () => { pm.expect(j.goal.id).to.be.a('string').and.not.empty; pm.expect(j.plan.version).to.eql(1); pm.expect(j.plan.steps).to.be.an('array').and.not.empty; });",
+                  "pm.environment.set('goal_id', j.goal.id);"
                 ]
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"title\": \"Hackathon launch readiness & budget\",\n  \"prompt\": \"Read hackathon requirements, inspect open tasks, and calculate budget 120 + 35 + 45.\",\n  \"domain\": \"autonomous\"\n}"
@@ -166,15 +255,22 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
                   "const j = pm.response.json();",
-                  "if (j.id) pm.environment.set('run_id', j.id);"
+                  "pm.test('Run started with known status', () => { pm.expect(j.id).to.be.a('string').and.not.empty; pm.expect(['pending', 'running', 'done', 'awaiting_approval']).to.include(j.status); });",
+                  "pm.environment.set('run_id', j.id);"
                 ]
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"plan_version\": 1,\n  \"execute_inline\": true\n}"
@@ -187,7 +283,20 @@
           "request": {
             "method": "POST",
             "url": "{{base_url}}/api/v1/runs/{{run_id}}/cancel"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Requested run is returned', () => { pm.expect(j.id).to.eql(pm.environment.get('run_id')); pm.expect(['canceled', 'completed', 'failed']).to.include(j.status); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -199,26 +308,70 @@
           "request": {
             "method": "GET",
             "url": "{{base_url}}/api/v1/tools"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Expected real tools available', () => { pm.expect(j.tools).to.be.an('array'); pm.expect(j.tools.map(t => t.name)).to.include.members(['document_search', 'task_db_lookup', 'safe_calculator']); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Dynamic Multi-Tool Function-Calling Loop (3+ Real Tools)",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"goal_prompt\": \"Check hackathon requirements document, lookup open tasks, and calculate budget 120 + 35 + 45.\"\n}"
             },
             "url": "{{base_url}}/api/v1/tools/loop"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Three real tools executed with provenance', () => { pm.expect(j.tool_calls).to.have.lengthOf.at.least(3); pm.expect(j.is_fixture).to.be.a('boolean'); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "List Redacted Tool Invocations",
           "request": {
             "method": "GET",
             "url": "{{base_url}}/api/v1/tools/invocations"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Persisted tool invocation records', () => { pm.expect(j).to.be.an('array').and.not.empty; pm.expect(j[0].tool_name).to.be.a('string'); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -230,19 +383,51 @@
           "request": {
             "method": "GET",
             "url": "{{base_url}}/api/v1/agents/roster"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('42 uniquely named specialist roles', () => { pm.expect(j).to.be.an('array').with.lengthOf(42); pm.expect(new Set(j.map(a => a.role)).size).to.eql(42); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Run Planner -> Specialist -> Reviewer Collaboration",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"goal_prompt\": \"Analyze hackathon requirements document, check open persisted tasks, and compute budget total 120 + 35 + 45.\",\n  \"max_turns\": 6,\n  \"seed_draft_defect\": true\n}"
             },
             "url": "{{base_url}}/api/v1/agents/collaborate"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Collaboration has handoffs and model provenance', () => { pm.expect(j.agent_runs).to.be.an('array').and.not.empty; pm.expect(j.handoffs).to.be.an('array').and.not.empty; pm.expect(j.model_provenance).to.be.an('array').and.not.empty; pm.expect(j.is_fixture).to.be.a('boolean'); });",
+                  "pm.test('Fixture reasoning is labeled unverified', () => { if (j.is_fixture) pm.expect(j.outcome).to.eql('unverified'); else pm.expect(['verified', 'unverified']).to.include(j.outcome); });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -257,16 +442,22 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
+                  "pm.test('HTTP 202', () => pm.response.to.have.status(202));",
                   "const j = pm.response.json();",
-                  "const id = (j.error && j.error.details && j.error.details.approval_id) || j.approval_id;",
-                  "if (id) pm.environment.set('approval_id', id);"
+                  "pm.test('Action waits for human approval', () => { pm.expect(j.error.code).to.eql('approval_required'); pm.expect(j.error.details.approval_id).to.be.a('string').and.not.empty; });",
+                  "pm.environment.set('approval_id', j.error.details.approval_id);"
                 ]
               }
             }
           ],
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"tool_name\": \"task_mutate\",\n  \"arguments\": {\n    \"action\": \"create\",\n    \"title\": \"Finalize public hackathon demo\",\n    \"priority\": 1,\n    \"estimated_minutes\": 30\n  }\n}"
@@ -279,26 +470,70 @@
           "request": {
             "method": "GET",
             "url": "{{base_url}}/api/v1/approvals"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Created request is pending', () => { pm.expect(j).to.be.an('array'); const a = j.find(a => a.id === pm.environment.get('approval_id')); pm.expect(a).to.exist; pm.expect(a.status).to.eql('pending'); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Reject Approval (Prevents Execution)",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"approve\": false,\n  \"reason\": \"Rejected during compliance verification\"\n}"
             },
             "url": "{{base_url}}/api/v1/approvals/{{approval_id}}/decide"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Approval explicitly rejected', () => { pm.expect(j.id).to.eql(pm.environment.get('approval_id')); pm.expect(j.status).to.eql('rejected'); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Verify Hash-Chained Evidence Ledger",
           "request": {
             "method": "GET",
             "url": "{{base_url}}/api/v1/evidence"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Nonempty evidence chain verifies', () => { pm.expect(j.chain_valid).to.eql(true); pm.expect(j.chain_length).to.be.greaterThan(0); pm.expect(j.receipts).to.be.an('array').and.not.empty; });"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
@@ -309,32 +544,81 @@
           "name": "Create Confirmed User Memory",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"memory_type\": \"preference\",\n  \"key\": \"summary_style\",\n  \"content\": \"Prefer structured bullet summaries with citations.\",\n  \"user_confirmed\": true,\n  \"consent_granted\": true\n}"
             },
             "url": "{{base_url}}/api/v1/personal/memories"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Confirmed preference persisted', () => { pm.expect(j.id).to.be.a('string').and.not.empty; pm.expect(j.key).to.eql('summary_style'); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "List User Memories",
           "request": {
             "method": "GET",
             "url": "{{base_url}}/api/v1/personal/memories"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Preference visible to its owner', () => { pm.expect(j).to.be.an('array'); pm.expect(j.map(m => m.key)).to.include('summary_style'); });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Run Cited Research Session",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"question\": \"Compare Llama 3.1 8B VRAM & context window limits between public docs and our local synthetic server spec.\",\n  \"audience\": \"developer\"\n}"
             },
             "url": "{{base_url}}/api/v1/research/sessions"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Research synthesis contains report and questions', () => { pm.expect(j.id).to.be.a('string').and.not.empty; pm.expect(j.report).to.be.an('object'); pm.expect(j.subquestions).to.be.an('array').and.not.empty; });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "List Analytics Datasets",
@@ -344,8 +628,10 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "const arr = pm.response.json();",
-                  "if (Array.isArray(arr) && arr.length) pm.environment.set('dataset_id', arr[0].id);"
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Seeded dataset available', () => { pm.expect(j).to.be.an('array').and.not.empty; pm.expect(j[0].row_count).to.be.greaterThan(0); });",
+                  "pm.environment.set('dataset_id', j[0].id);"
                 ]
               }
             }
@@ -359,25 +645,155 @@
           "name": "Run Read-Only Analytics SQL Query",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"dataset_id\": \"{{dataset_id}}\",\n  \"question\": \"Show total revenue_usd by region\"\n}"
             },
             "url": "{{base_url}}/api/v1/analytics/query"
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Read-only query returned rows', () => { pm.expect(j.dataset_id).to.eql(pm.environment.get('dataset_id')); pm.expect(j.status).to.eql('completed'); pm.expect(j.generated_sql.toUpperCase()).to.match(/^SELECT\\b/); pm.expect(j.rows).to.be.an('array').and.not.empty; });"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Validate Invoice Workflow (PO Cap Escalation)",
           "request": {
             "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"idempotency_key\": \"postman-inv-001\",\n  \"raw_text\": \"Vendor: CloudCore Labs\\nInvoice #INV-2026-99\\nAmount: $14,500.00\\nDue: 2026-12-25\",\n  \"authorized_po_limit_usd\": 10000\n}"
             },
             "url": "{{base_url}}/api/v1/automation/invoices"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Over-limit invoice escalates without payment', () => { pm.expect(j.status).to.eql('escalated'); pm.expect(j.auto_paid).to.eql(false); pm.expect(j.discrepancies).to.be.an('array').and.not.empty; });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "09. Optional Live Model Diagnostics (Opt In)",
+      "description": "May contact configured model providers. Enable run_live_provider_checks only when you intend to make those calls; not required for the local fixture run.",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.environment.get('run_live_provider_checks') !== 'true') pm.execution.skipRequest();"
+            ]
           }
+        }
+      ],
+      "item": [
+        {
+          "name": "Model Gateway Diagnostics",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/v1/models/diagnostics"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Model diagnostics report configured providers', () => { pm.expect(j.providers).to.be.an('array'); pm.expect(j.primary_provider).to.be.a('string'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Discover Oracle Ollama Models (Admin/Manager)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/models/oracle/discover"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Explicit live provider discovery succeeds', () => { pm.expect(j.connected).to.eql(true); pm.expect(j.models).to.be.an('array').and.not.empty; });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "10. End Session",
+      "item": [
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/v1/auth/logout",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('Session ended', () => pm.expect(j.status).to.eql('logged_out'));",
+                  "pm.environment.unset('access_token');",
+                  "pm.environment.unset('refresh_token');"
+                ]
+              }
+            }
+          ]
         }
       ]
     }

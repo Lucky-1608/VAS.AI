@@ -1,7 +1,14 @@
-# VAS — Autonomous Multi-Agent Intelligence Platform
+# VAS — AI Task Automation with Human Approval
 
-> **Quiet intelligence. Visible capability. Precise execution.**  
-> An independent, greenfield, multimodal autonomous multi-agent intelligence platform built for the **AI Agents Hackathon — Theme 3: Multi-Agent Collaboration**.
+VAS helps an operations team turn a brief into an editable plan. Before a task is written, the reviewer can see the proposed change, correct it, approve it or reject it. The run timeline and saved task list show what actually happened.
+
+**Hackathon focus · Theme 10, Human-in-the-Loop & Safe Agents**
+
+Open **Try Demo** for an isolated guest workspace. In Command Center, enter an operations brief and select **Plan**. Add an **Approval step**, edit **Task to save after approval**, save the plan, and execute it. Follow **Review the pending action** to inspect the exact task. After approving, choose **View saved tasks**. Repeat with a different title to try rejection or press **Stop** during a run.
+
+The planner shows its provider and model. Selecting the offline fixture runs the real workflow and database writes with a scripted plan. A live model requires an operator-configured backend provider.
+
+[Four-minute judging walkthrough](docs/DEMO_SCRIPT.md) · [Deployment](docs/DEPLOYMENT.md) · [Test evidence and limitations](docs/IMPLEMENTATION_STATUS.md)
 
 ---
 
@@ -194,7 +201,7 @@ All tools validate inputs and outputs with Pydantic schemas, execute real local 
 
 VAS routes inference through a server-side **Universal Model Gateway** ([packages/vas_core/models/gateway.py](packages/vas_core/models/gateway.py)):
 - **Preferred Primary Provider**: **Oracle — Self-hosted Ollama** (`OracleOllamaProvider`, [packages/vas_core/models/providers.py](packages/vas_core/models/providers.py)) connecting over TLS HTTPS to an OpenAI-compatible `/v1` endpoint with server-side Bearer authentication, dynamic `GET /v1/models` model discovery, streaming, structured JSON validation/repair, `reasoning_effort="none"` optimization for thinking-family models (verified live with **`qwen3.6:35b`**), and conservative CPU concurrency limiting (`VAS_ORACLE_MAX_CONCURRENCY=1`).
-- **Automatic Resilient Fallback**: Local Ollama (`VAS_OLLAMA_BASE_URL`) and deterministic offline fixture provider (`fake`) for zero-cost offline testing and graceful degradation when remote providers are unavailable.
+- **Provider selection**: Configure a live provider on the backend. Select `fake` explicitly for scripted offline testing. Live provider failures are surfaced to the application.
 - **Zero Client-Side Secrets**: API keys exist exclusively in backend environment variables—never in `apps/web/`, Vite `VITE_*` variables, browser storage, or logs.
 
 ---
@@ -229,7 +236,7 @@ Key backend-only variables:
 - `ORACLE_OLLAMA_MODEL` — Optional explicit model ID (leave blank for automatic `/v1/models` discovery)
 - `VAS_PRIMARY_PROVIDER=oracle_ollama`
 - `VAS_FALLBACK_ENABLED=true`
-- `VAS_DATABASE_URL` — Defaults to `sqlite+aiosqlite:///./data/vas_dev.db` for local dev, or `postgresql+asyncpg://...` for PostgreSQL
+- `VAS_DATABASE_URL` — Set `sqlite+aiosqlite:///./data/vas_dev.db` for local development, or `postgresql+asyncpg://...` for PostgreSQL
 
 ### Step 3: Initialize Database
 **Local SQLite (Zero-Docker Quickstart)** — tables and demo seed data initialize automatically on startup, or manually via:
@@ -238,7 +245,7 @@ Key backend-only variables:
 ```
 **PostgreSQL 16 + pgvector (Production / Docker Compose)**:
 ```powershell
-docker compose -f infra/docker-compose.yml up -d postgres
+# Configure VAS_DATABASE_URL for your running PostgreSQL instance.
 .\.venv\Scripts\alembic.exe -c infra/alembic.ini upgrade head
 .\.venv\Scripts\python.exe -m vas_core.db.seed
 ```
@@ -311,7 +318,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for the full threat model.
 
 ## 15. Known Limitations
 
-- **Live PostgreSQL container verification**: Local verification ran on async SQLite because Docker Desktop is currently stopped on this workstation; PostgreSQL 16 + Alembic migrations are configured in `infra/` and ready once Docker or a managed Postgres DB is started.
+- **Database verification**: PostgreSQL 16 and SQLite were tested locally. Hosted deployment status is tracked separately.
 - **Public Cloud URL & Video Upload**: Deployment to external cloud hosting and public demo video hosting require operator account sign-in/authorization and are intentionally not fabricated.
 - **Local Voice / OCR Weights**: Browser Web Speech API works out of the box with editable text fallback; optional local Whisper/Tesseract OCR binaries are not bundled in the default Python virtualenv.
 

@@ -32,8 +32,13 @@ const CORE_TARGETS: Record<
   executing_tools: { label: "Executing", energy: 0.7, order: 0.62, contraction: 0.08, danger: 0, accent: "#81b4e8" },
   collaborating: { label: "Collaborating", energy: 0.72, order: 0.72, contraction: 0.05, danger: 0, accent: "#a89afc" },
   awaiting_approval: { label: "Awaiting Approval", energy: 0.24, order: 0.45, contraction: 0.18, danger: 0.35, accent: "#e1b36a" },
-  verified: { label: "Completed", energy: 0.25, order: 0.85, contraction: 0.0, danger: 0, accent: "#70c69b" },
+  verified: { label: "Verified", energy: 0.25, order: 0.85, contraction: 0.0, danger: 0, accent: "#70c69b" },
   completed: { label: "Completed", energy: 0.25, order: 0.85, contraction: 0.0, danger: 0, accent: "#70c69b" },
+  unverified: { label: "Unverified", energy: 0.18, order: 0.2, contraction: 0, danger: 0.3, accent: "#e1b36a" },
+  blocked: { label: "Blocked", energy: 0.12, order: 0.2, contraction: 0.1, danger: 1, accent: "#e27d83" },
+  canceled: { label: "Canceled", energy: 0.12, order: 0.1, contraction: 0, danger: 0, accent: "#a0a4ad" },
+  uncertain: { label: "Uncertain", energy: 0.18, order: 0.2, contraction: 0, danger: 0.3, accent: "#e1b36a" },
+  failed: { label: "Failed", energy: 0.12, order: 0.2, contraction: 0.1, danger: 1, accent: "#e27d83" },
   error: { label: "Error", energy: 0.12, order: 0.2, contraction: 0.1, danger: 1.0, accent: "#e27d83" },
 };
 

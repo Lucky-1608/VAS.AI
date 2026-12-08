@@ -98,6 +98,8 @@ if ($LASTEXITCODE -eq 0 -and $exists) {
         --name $AppName `
         --resource-group $ResourceGroup `
         --image $Image `
+        --command /bin/bash `
+        --args /app/infra/azure/start-demo.sh `
         --cpu 0.5 `
         --memory 1.0Gi `
         --min-replicas $MinReplicas `
@@ -126,6 +128,8 @@ if ($LASTEXITCODE -eq 0 -and $exists) {
         --resource-group $ResourceGroup `
         --environment $EnvironmentName `
         --image $Image `
+        --command /bin/bash `
+        --args /app/infra/azure/start-demo.sh `
         --target-port 8000 `
         --ingress external `
         --cpu 0.5 `

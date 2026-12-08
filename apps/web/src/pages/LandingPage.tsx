@@ -371,7 +371,7 @@ export const LandingPage: React.FC = () => {
               <div className="mt-10 grid max-w-lg grid-cols-3 gap-6 border-t border-[#1D1F24] pt-6">
                 <div>
                   <div className="font-mono text-[11px] text-[#7C818B]">PRIMARY THEME</div>
-                  <div className="mt-1 text-xs font-medium text-[#D4D7DD]">Multi-Agent Collaboration</div>
+                  <div className="mt-1 text-xs font-medium text-[#D4D7DD]">Human-in-the-Loop &amp; Safe Agents</div>
                 </div>
                 <div>
                   <div className="font-mono text-[11px] text-[#7C818B]">EXECUTION MODEL</div>
@@ -554,7 +554,7 @@ export const LandingPage: React.FC = () => {
             <div className="grid gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:items-start">
               <div>
                 <p className="font-mono text-[11px] tracking-[0.2em] text-[#7C818B] uppercase">
-                  Theme 03 · Multi-Agent Collaboration
+                  Agent architecture
                 </p>
                 <h2 className="mt-2.5 text-2xl font-medium tracking-[-0.025em] text-[#F0F1F3] sm:text-3xl">
                   Structured orchestration, separated from policy.
@@ -762,7 +762,7 @@ export const LandingPage: React.FC = () => {
             <VasMark size={18} />
             <span className="font-mono text-[11px] tracking-[0.22em] text-[#A0A4AD]">VAS</span>
             <span className="text-[#373A40]">·</span>
-            <span>AI Agents Hackathon · Theme 3: Multi-Agent Collaboration</span>
+            <span>Build to Ship · Theme 10 · Human-in-the-Loop &amp; Safe Agents</span>
           </div>
 
           <div className="flex items-center gap-5">

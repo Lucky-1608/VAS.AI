@@ -22,18 +22,19 @@ class ProviderCapabilities(BaseModel):
     max_context_tokens: int = 8192
 
 
+class ToolCallRequest(BaseModel):
+    id: str
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant", "tool"]
     content: str
     name: str | None = None
     tool_call_id: str | None = None
+    tool_calls: list[ToolCallRequest] = Field(default_factory=list)
     untrusted_data: bool = False
-
-
-class ToolCallRequest(BaseModel):
-    id: str
-    name: str
-    arguments: dict[str, Any] = Field(default_factory=dict)
 
 
 class UsageMetadata(BaseModel):
@@ -71,6 +72,16 @@ class ModelResponse(BaseModel):
     route_rationale: str = ""
     is_fixture: bool = False
     finish_reason: str = "stop"
+
+
+def response_provenance(response: ModelResponse, *, task_type: str) -> dict[str, Any]:
+    """Public inference metadata; never includes messages or private model reasoning."""
+    return {
+        "provider": response.provider,
+        "model": response.model,
+        "is_fixture": response.is_fixture,
+        "task_type": task_type,
+    }
 
 
 class EmbeddingResult(BaseModel):

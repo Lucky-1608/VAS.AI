@@ -12,7 +12,7 @@ from vas_core.auth.security import ActorContext
 from vas_core.db.models import AgentRun, Artifact, Goal, HandoffRecord, Run
 from vas_core.errors import PolicyBlockedError
 from vas_core.models.gateway import ModelGateway
-from vas_core.models.types import ChatMessage, ModelRequest
+from vas_core.models.types import ChatMessage, ModelRequest, response_provenance
 from vas_core.runtime.executor import RunExecutor
 from vas_core.tools.executor import ToolExecutor
 
@@ -30,6 +30,12 @@ class MultiAgentResult:
     tool_invocations: list[dict[str, Any]] = field(default_factory=list)
     escalated: bool = False
     workflow_run: dict[str, Any] | None = None
+    provider: str = ""
+    model: str = ""
+    is_fixture: bool = False
+    degraded: bool = False
+    model_provenance: list[dict[str, Any]] = field(default_factory=list)
+    reviewer_kind: str = "deterministic_service"
 
 
 class MultiAgentOrchestrator:
@@ -86,6 +92,7 @@ class MultiAgentOrchestrator:
         tool_traces: list[dict[str, Any]] = []
         turn = 0
         revisions = 0
+        provenance: list[dict[str, Any]] = []
 
         # Detect whether this goal should delegate to the core Business Automation Sub-Agent
         lower_goal = goal_prompt.lower()
@@ -123,15 +130,17 @@ class MultiAgentOrchestrator:
                 ],
             )
         )
+        planner_provenance = response_provenance(planner_resp, task_type="planner")
+        provenance.append(planner_provenance)
         plan_artifact = Artifact(
             tenant_id=actor.tenant_id,
             owner_id=actor.user_id,
             run_id=run.id,
             domain="multi_agent",
             kind="planner_brief",
-            title="Planner Acceptance Criteria",
+            title="Deterministic Evidence Checklist",
             content_text="\n".join(criteria),
-            metadata_json={"author_role": "planner", "criteria": criteria},
+            metadata_json={"author_role": "planner", "criteria": criteria, "criteria_source": "deterministic_checklist", "model_provenance": [planner_provenance]},
         )
         db.add(plan_artifact)
         await db.flush()
@@ -142,8 +151,8 @@ class MultiAgentOrchestrator:
             agent_role="planner",
             turn_index=turn,
             status="completed",
-            summary=f"Defined {len(criteria)} acceptance criteria for specialist execution.",
-            output_json={"criteria": criteria, "brief": planner_resp.content},
+            summary=f"Recorded planner brief alongside {len(criteria)} deterministic checklist criteria.",
+            output_json={"criteria": criteria, "brief": planner_resp.content, "model_provenance": [planner_provenance]},
             tokens_used=planner_resp.usage.total_tokens or 0,
         )
         db.add(planner_run)
@@ -255,11 +264,17 @@ class MultiAgentOrchestrator:
                 )
                 for tc in loop_res.tool_calls:
                     tool_traces.append(tc.__dict__)
+                provenance.extend(loop_res.model_provenance)
                 used_tools = [tc.tool_name for tc in loop_res.tool_calls]
                 specialist_output = {
                     "draft": loop_res.final_answer,
                     "evidence_tools": used_tools,
                     "tool_results": [tc.output for tc in loop_res.tool_calls],
+                    "provider": loop_res.provider,
+                    "model": loop_res.model,
+                    "is_fixture": loop_res.is_fixture,
+                    "degraded": loop_res.degraded,
+                    "model_provenance": loop_res.model_provenance,
                 }
 
             final_draft = str(specialist_output["draft"])
@@ -271,7 +286,12 @@ class MultiAgentOrchestrator:
                 kind="specialist_draft",
                 title=f"Specialist Draft (Revision {revisions})",
                 content_text=final_draft,
-                metadata_json={"author_role": "specialist", "revision": revisions, "tools": specialist_output["evidence_tools"]},
+                metadata_json={
+                    "author_role": worker_role,
+                    "revision": revisions,
+                    "tools": specialist_output["evidence_tools"],
+                    "model_provenance": specialist_output.get("model_provenance", []),
+                },
             )
             db.add(spec_artifact)
             await db.flush()
@@ -295,7 +315,7 @@ class MultiAgentOrchestrator:
                 from_role=worker_role,
                 to_role="reviewer",
                 turn_index=turn,
-                rationale=f"Submitting {worker_role} evidence-backed draft for independent review.",
+                rationale=f"Submitting {worker_role} observations to the deterministic checklist reviewer.",
                 artifact_ids=[spec_artifact.id],
                 payload_json={"revision": revisions, "tools_used": specialist_output["evidence_tools"]},
             )
@@ -341,8 +361,14 @@ class MultiAgentOrchestrator:
                 agent_role="reviewer",
                 turn_index=turn,
                 status="completed",
-                summary="Accepted deliverable after verifying all criteria." if final_verdict == "accept" else f"Requested revision ({len(issues)} issues).",
-                output_json={"verdict": final_verdict, "issues": issues, "checked_tools": sorted(used_set)},
+                summary="Deterministic evidence checklist passed; answer correctness is not independently verified." if final_verdict == "accept" else f"Checklist requested revision ({len(issues)} issues).",
+                output_json={
+                    "verdict": final_verdict,
+                    "issues": issues,
+                    "checked_tools": sorted(used_set),
+                    "execution_kind": "deterministic_service",
+                    "scope": "Tool-presence/workflow checklist only; no independent model critique.",
+                },
                 verdict=final_verdict,
                 issues_json=issues,
             )
@@ -366,7 +392,7 @@ class MultiAgentOrchestrator:
                     from_role="reviewer",
                     to_role="final",
                     turn_index=turn,
-                    rationale="All acceptance criteria and tool evidence verified.",
+                    rationale="Deterministic evidence checklist passed; synthesis remains subject to its provenance.",
                     artifact_ids=[spec_artifact.id],
                     payload_json={"verdict": "accept"},
                 )
@@ -391,11 +417,14 @@ class MultiAgentOrchestrator:
             handoffs_out.append(self._serialize_handoff(h_back))
 
         escalated = final_verdict != "accept"
+        is_fixture = any(p["is_fixture"] for p in provenance)
+        last_inference = provenance[-1] if provenance else {}
         run.status = "blocked" if escalated else "done"
-        run.outcome = "unverified" if escalated else "verified"
+        run.outcome = "unverified" if escalated or is_fixture else "verified"
         run.final_summary = (
-            f"Multi-agent collaboration {'escalated at turn cap' if escalated else 'accepted by Reviewer'} "
+            f"Collaboration {'escalated at turn cap' if escalated else 'passed the deterministic evidence checklist'} "
             f"after {turn} turns and {revisions} revision(s)."
+            + (" Offline fixture reasoning is not a verified goal answer." if is_fixture else "")
         )
         run.report_json = {
             "total_turns": turn,
@@ -403,6 +432,12 @@ class MultiAgentOrchestrator:
             "verdict": final_verdict,
             "escalated": escalated,
             "tool_count": len(tool_traces),
+            "provider": last_inference.get("provider", ""),
+            "model": last_inference.get("model", ""),
+            "is_fixture": is_fixture,
+            "degraded": is_fixture,
+            "model_provenance": provenance,
+            "reviewer_kind": "deterministic_service",
         }
         goal.status = run.status
         await db.flush()
@@ -419,6 +454,11 @@ class MultiAgentOrchestrator:
             tool_invocations=tool_traces,
             escalated=escalated,
             workflow_run=workflow_run_out,
+            provider=last_inference.get("provider", ""),
+            model=last_inference.get("model", ""),
+            is_fixture=is_fixture,
+            degraded=is_fixture,
+            model_provenance=provenance,
         )
 
     async def compare_with_single_agent_baseline(
@@ -445,12 +485,22 @@ class MultiAgentOrchestrator:
             seed_draft_defect=True,
         )
         return {
-            "rubric": ["used_real_tools", "verified_numeric_calc", "independent_review_pass"],
+            "provider": multi.provider,
+            "model": multi.model,
+            "is_fixture": single_resp.is_fixture or multi.is_fixture,
+            "degraded": single_resp.is_fixture or multi.degraded,
+            "model_provenance": [response_provenance(single_resp, task_type="single_baseline"), *multi.model_provenance],
+            "rubric": ["used_real_tools", "verified_numeric_calc", "deterministic_checklist_pass"],
             "single_agent_baseline": {
                 "output_preview": single_resp.content[:200],
                 "used_real_tools": False,
                 "verified_numeric_calc": False,
                 "independent_review_pass": False,
+                "deterministic_checklist_pass": False,
+                "provider": single_resp.provider,
+                "model": single_resp.model,
+                "is_fixture": single_resp.is_fixture,
+                "degraded": single_resp.is_fixture,
                 "score": 0,
             },
             "multi_agent_collaborative": {
@@ -458,10 +508,16 @@ class MultiAgentOrchestrator:
                 "revisions": multi.revisions,
                 "used_real_tools": len(multi.tool_invocations) >= 3,
                 "verified_numeric_calc": any(t["tool_name"] == "safe_calculator" for t in multi.tool_invocations),
-                "independent_review_pass": multi.outcome == "verified",
-                "score": 3 if multi.outcome == "verified" else 1,
+                "independent_review_pass": False,
+                "deterministic_checklist_pass": not multi.escalated,
+                "provider": multi.provider,
+                "model": multi.model,
+                "is_fixture": multi.is_fixture,
+                "degraded": multi.degraded,
+                "model_provenance": multi.model_provenance,
+                "score": 3 if not multi.escalated else 1,
             },
-            "note": "Measured on deterministic local fixture rubric; does not claim generalized benchmark superiority.",
+            "note": "Scores count tool/checklist features, not answer quality or independent model review. Fixture reasoning remains unverified; this is not a benchmark of intelligence.",
         }
 
     @staticmethod
@@ -469,6 +525,7 @@ class MultiAgentOrchestrator:
         return {
             "id": row.id,
             "agent_role": row.agent_role,
+            "execution_kind": (AGENT_ROSTER[row.agent_role].execution_kind if row.agent_role in AGENT_ROSTER else "deterministic_service"),
             "turn_index": row.turn_index,
             "status": row.status,
             "summary": row.summary,

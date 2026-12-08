@@ -22,6 +22,7 @@ beforeEach(() => {
     activeSpecialists: [],
     verificationStatus: null,
     recentToolTraces: [],
+    activeRunId: null,
     conversationId: null,
     turns: [],
     pendingApprovalsCount: 0,
@@ -157,6 +158,7 @@ describe("Public Landing Page, Auth Pages & Protected Routes", () => {
           return Promise.resolve({
             ok: true,
             status: 200,
+            headers: new Headers({ "Content-Type": "application/json" }),
             text: async () =>
               JSON.stringify({
                 active_provider: "fake",
@@ -168,6 +170,7 @@ describe("Public Landing Page, Auth Pages & Protected Routes", () => {
         return Promise.resolve({
           ok: true,
           status: 200,
+          headers: new Headers({ "Content-Type": "application/json" }),
           text: async () => "[]",
         });
       })
@@ -235,6 +238,7 @@ describe("Public Landing Page, Auth Pages & Protected Routes", () => {
       vi.fn().mockResolvedValue({
         ok: true,
         status: 200,
+        headers: new Headers({ "Content-Type": "application/json" }),
         text: async () =>
           JSON.stringify({
             primary_provider: "oracle_ollama",

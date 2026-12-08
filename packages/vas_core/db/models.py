@@ -118,6 +118,7 @@ class PlanVersion(Base, TenantScopedMixin):
     created_by: Mapped[str] = mapped_column(String(36), nullable=False)
     summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
     steps_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    provenance_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     clarifications_needed: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     is_approved_to_run: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 

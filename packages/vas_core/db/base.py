@@ -8,6 +8,7 @@ from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import DateTime, String
+from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -45,6 +46,20 @@ _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 
 
+def normalize_database_url(database_url: str | URL) -> URL:
+    """Select asyncpg for provider-issued Postgres URLs without rebuilding credentials.
+
+    Render and other providers return ``postgresql://`` (or ``postgres://``).
+    Changing only SQLAlchemy's parsed driver preserves escaped passwords, IPv6
+    hosts, ports, database names, and repeated query parameters. Explicit drivers
+    and SQLite URLs remain untouched.
+    """
+    url = make_url(database_url)
+    if url.drivername in {"postgres", "postgresql"}:
+        url = url.set(drivername="postgresql+asyncpg")
+    return url
+
+
 def _prepare_async_db_url(raw_url: str) -> tuple[str, dict[str, object]]:
     """Normalize PostgreSQL URLs for asyncpg and configure Supabase/PgBouncer connect_args."""
     url = raw_url.strip()
@@ -52,10 +67,7 @@ def _prepare_async_db_url(raw_url: str) -> tuple[str, dict[str, object]]:
         raise RuntimeError(
             "VAS_DATABASE_URL is not configured. Set it in .env to your Supabase PostgreSQL connection string."
         )
-    if url.startswith("postgres://"):
-        url = "postgresql+asyncpg://" + url[len("postgres://") :]
-    elif url.startswith("postgresql://"):
-        url = "postgresql+asyncpg://" + url[len("postgresql://") :]
+    url = normalize_database_url(url).render_as_string(hide_password=False)
 
     connect_args: dict[str, object] = {}
     if url.startswith("sqlite"):
@@ -131,6 +143,12 @@ async def create_all_tables(engine: AsyncEngine | None = None) -> None:
                 await conn.execute(text("ALTER TABLE users ADD COLUMN is_guest BOOLEAN NOT NULL DEFAULT 0"))
             if "expires_at" not in cols:
                 await conn.execute(text("ALTER TABLE users ADD COLUMN expires_at DATETIME"))
+            plan_cols = {
+                row[1] for row in (await conn.execute(text("PRAGMA table_info(plan_versions)"))).fetchall()
+            }
+            if "provenance_json" not in plan_cols:
+                await conn.execute(text("ALTER TABLE plan_versions ADD COLUMN provenance_json JSON NOT NULL DEFAULT '{}'"))
         elif dialect == "postgresql":
             await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_guest BOOLEAN NOT NULL DEFAULT FALSE"))
             await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ"))
+            await conn.execute(text("ALTER TABLE plan_versions ADD COLUMN IF NOT EXISTS provenance_json JSON NOT NULL DEFAULT '{}'"))

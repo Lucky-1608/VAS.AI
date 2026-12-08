@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useState } from "react";
 import { Play, ShieldAlert } from "lucide-react";
-import { api } from "../../lib/api";
+import { Link } from "react-router-dom";
+import { api, ApprovalRequiredError } from "../../lib/api";
 import { useVasStore } from "../../stores/useVasStore";
 import { StatusPill, SurfacePanel } from "../../components/ui/Primitives";
 
@@ -26,10 +27,15 @@ export const DeveloperStudioPage: React.FC = () => {
   const [ciLog, setCiLog] = useState("FAILED tests/test_orders.py::test_unit_price - ZeroDivisionError: division by zero");
   const [review, setReview] = useState<Record<string, unknown> | null>(null);
   const [patchStatus, setPatchStatus] = useState<string | null>(null);
+  const [pendingApproval, setPendingApproval] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"findings" | "diff" | "tests">("findings");
   const [loading, setLoading] = useState(false);
 
   const runReview = async () => {
+    if (loading) return;
+    setError(null);
+    setPendingApproval(false);
     setLoading(true);
     setCoreState("executing_tools");
     try {
@@ -43,8 +49,9 @@ export const DeveloperStudioPage: React.FC = () => {
       setReview(res);
       setPatchStatus(null);
       setCoreState("completed");
-    } catch {
-      setCoreState("error");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Review failed. Please retry.");
+      setCoreState("failed");
     } finally {
       setLoading(false);
     }
@@ -71,6 +78,8 @@ export const DeveloperStudioPage: React.FC = () => {
                   });
                   setPatchStatus(JSON.stringify(res));
                 } catch (e) {
+                  setPendingApproval(e instanceof ApprovalRequiredError);
+                  setCoreState(e instanceof ApprovalRequiredError ? "awaiting_approval" : "failed");
                   setPatchStatus(e instanceof Error ? e.message : "Blocked by policy");
                 }
               }}
@@ -92,6 +101,8 @@ export const DeveloperStudioPage: React.FC = () => {
         </div>
       </div>
 
+      {error && <p role="alert" className="text-xs text-[#E27D83]">{error}</p>}
+      {pendingApproval && <Link to="/app/trust" className="text-xs text-[#E1B36A] underline">Review the pending patch approval</Link>}
       {/* IDE-style code container */}
       <div className="overflow-hidden rounded-lg border border-[#27292E] bg-[#111214]">
         <div className="grid gap-2 border-b border-[#27292E] bg-[#17181B]/60 px-4 py-2.5 sm:grid-cols-3">

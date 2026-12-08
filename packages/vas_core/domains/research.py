@@ -54,6 +54,23 @@ CURATED_PUBLIC_DOCS: list[dict[str, str]] = [
 ]
 
 
+_QUERY_STOP_WORDS = frozenset(
+    "a an and are as at be between by can compare comparison do does for from give how i in is it me my of on or our "
+    "please research should show summarize summary that the their them there these they this to us using was what when "
+    "where which who why will with would you your document documents docs documentation source sources public local "
+    "reference references information report primary technical requirements recommend recommendation".split()
+)
+
+
+def _query_terms(text: str) -> set[str]:
+    return {term for term in re.findall(r"[a-z0-9_]+", text.lower()) if len(term) >= 3 and term not in _QUERY_STOP_WORDS}
+
+
+def _is_relevant(query_terms: set[str], text: str) -> bool:
+    """Conservative lexical retrieval, not a claim of semantic relevance or answer correctness."""
+    return bool(query_terms & _query_terms(text))
+
+
 class ResearchLabService:
     """Decomposes technical research questions, retrieves >=2 source types, verifies citations & conflicts."""
 
@@ -70,6 +87,7 @@ class ResearchLabService:
     ) -> tuple[ResearchSession, list[ResearchSource]]:
         now = utc_now()
         subquestions = self._decompose_question(question)
+        query_terms = _query_terms(question)
 
         session = ResearchSession(
             tenant_id=actor.tenant_id,
@@ -86,7 +104,10 @@ class ResearchLabService:
         retrieval_failures: list[str] = []
 
         # Source Type 1: Scoped user-uploaded documents in tenant
-        doc_stmt = select(Artifact).where(Artifact.tenant_id == actor.tenant_id)
+        doc_stmt = select(Artifact).where(
+            Artifact.tenant_id == actor.tenant_id,
+            Artifact.kind.in_(["document", "multimodal_document"]),
+        )
         if uploaded_artifact_ids:
             doc_stmt = doc_stmt.where(Artifact.id.in_(uploaded_artifact_ids))
         docs = list((await db.execute(doc_stmt)).scalars().all())
@@ -95,6 +116,8 @@ class ResearchLabService:
 
         for doc in docs:
             text = doc.content_text or ""
+            if not uploaded_artifact_ids and not _is_relevant(query_terms, f"{doc.title} {text}"):
+                continue
             inj_hits = detect_injection_signals(text)
             sources.append(
                 ResearchSource(
@@ -120,6 +143,7 @@ class ResearchLabService:
                     if settings.enable_live_web_search:
                         async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
                             res = await client.get(safe_url)
+                            res.raise_for_status()
                             body = re.sub(r"<[^>]+>", " ", res.text)
                             body = re.sub(r"\s+", " ", body).strip()[:1500]
                         sources.append(
@@ -141,13 +165,12 @@ class ResearchLabService:
                 except Exception as exc:
                     retrieval_failures.append(f"Source retrieval failed for {url}: {exc}")
 
-        # Always include matching curated public docs (explicitly labeled)
-        q_terms = {t.lower() for t in re.findall(r"[A-Za-z0-9_]+", question) if len(t) >= 3}
+        # Include only relevant snapshots; unrelated questions must never acquire default sources.
         matched_curated = [
             item
             for item in CURATED_PUBLIC_DOCS
-            if not q_terms or any(t in (item["title"] + " " + item["excerpt"]).lower() for t in q_terms)
-        ] or CURATED_PUBLIC_DOCS[:2]
+            if _is_relevant(query_terms, item["title"] + " " + item["excerpt"])
+        ]
 
         for item in matched_curated:
             sources.append(
@@ -168,6 +191,8 @@ class ResearchLabService:
         # Optional test-injected sources (e.g., contradictory fixtures)
         for fx in extra_fixture_sources or []:
             body = fx.get("excerpt", "")
+            if not _is_relevant(query_terms, fx.get("title", "") + " " + body):
+                continue
             sources.append(
                 ResearchSource(
                     tenant_id=actor.tenant_id,
@@ -199,14 +224,22 @@ class ResearchLabService:
         knowledge_graph = self._extract_knowledge_graph(sources)
         report = {
             "executive_summary": (
-                f"Analyzed '{question}' for audience '{audience}' across {len(sources)} source(s) "
+                f"Collected excerpts for '{question}' for audience '{audience}' across {len(sources)} source(s) "
                 f"({', '.join(source_types_used)}). Identified {len(findings)} cited finding(s), "
-                f"{len(contradictions)} contradiction(s), and {len(knowledge_graph)} provenance-backed knowledge graph triple(s)."
+                f"{len(contradictions)} possible discrepancy flag(s), and {len(knowledge_graph)} extracted relation(s). "
+                "This deterministic excerpt report does not establish a verified answer."
+                if sources else
+                f"Insufficient relevant evidence for '{question}'. Upload a relevant document or provide a public source URL. "
+                "No unrelated reference snapshots were substituted."
             ),
+            "answer_status": "unverified" if sources else "insufficient_evidence",
+            "analysis_method": "deterministic_excerpt_retrieval",
+            "query_terms": sorted(query_terms),
             "findings": findings,
             "knowledge_graph": knowledge_graph,
             "limitations": [
                 "Live open-web search is disabled unless VAS_ENABLE_LIVE_WEB_SEARCH=true; curated public snapshots are explicitly labeled.",
+                "Relevance uses lexical overlap; findings are source excerpts and discrepancy flags require human interpretation.",
                 *retrieval_failures,
             ],
             "source_types_used": source_types_used,
@@ -228,12 +261,12 @@ class ResearchLabService:
         }
 
         session.subquestions_json = [
-            {**sq, "status": "answered" if sources else "unresolved"} for sq in subquestions
+            {**sq, "status": "evidence_collected" if sources else "unresolved"} for sq in subquestions
         ]
         session.report_json = report
         session.contradictions_json = contradictions
         session.open_questions_json = open_questions
-        session.status = "partial" if retrieval_failures else "completed"
+        session.status = "insufficient_evidence" if not sources else ("partial" if retrieval_failures else "completed")
         await db.flush()
         return session, sources
 
@@ -251,12 +284,12 @@ class ResearchLabService:
             ResearchSource.session_id == session.id,
         )
         sources = list((await db.execute(src_stmt)).scalars().all())
-        terms = [t.lower() for t in re.findall(r"[A-Za-z0-9_]+", followup_question) if len(t) >= 3]
+        terms = _query_terms(followup_question)
 
         matched: list[dict[str, Any]] = []
         for s in sources:
             hay = f"{s.title} {s.excerpt}".lower()
-            hits = sum(hay.count(t) for t in terms) if terms else 1
+            hits = len(terms & _query_terms(hay))
             if hits > 0:
                 matched.append(
                     {
@@ -281,7 +314,8 @@ class ResearchLabService:
             "session_id": session.id,
             "question": followup_question,
             "supported": True,
-            "answer": f"Based on {len(matched)} retrieved source(s) from session '{session.question[:60]}': {matched[0]['excerpt']}",
+            "answer": f"Relevant source excerpt (not a separately verified answer): {matched[0]['excerpt']}",
+            "answer_status": "excerpt_only",
             "citations": matched[:3],
         }
 

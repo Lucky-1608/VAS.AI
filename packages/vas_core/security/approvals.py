@@ -6,17 +6,17 @@ import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vas_core.auth.security import ActorContext
 from vas_core.config import utc_now
-from vas_core.db.models import ApprovalRequest, EvidenceReceipt
+from vas_core.db.models import ApprovalRequest, EvidenceReceipt, Tenant
 from vas_core.errors import ConflictError, ForbiddenError, NotFoundError, PolicyBlockedError
 from vas_core.logging import redact_obj
 from vas_core.security.policy import PolicyDecision, canonical_json
 
-ROLE_RANK = {"member": 1, "manager": 2, "admin": 3}
+ROLE_RANK = {"guest": 0, "member": 1, "manager": 2, "admin": 3}
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -96,20 +96,32 @@ class ApprovalService:
             raise ConflictError("Approval request has expired")
 
         # Role & cross-user checks
-        actor_rank = ROLE_RANK.get(actor.role, 0)
-        required_rank = ROLE_RANK.get(req.required_role, 2)
+        actor_rank = ROLE_RANK.get(actor.role, -1)
+        required_rank = ROLE_RANK.get(req.required_role, 4)
         if actor_rank < required_rank:
             raise ForbiddenError(
                 f"Role '{actor.role}' cannot decide approval requiring '{req.required_role}'."
             )
-        if req.required_role == "member" and actor.role == "member" and req.requester_id != actor.user_id:
+        if actor.role == "guest":
+            tenant = await db.get(Tenant, actor.tenant_id)
+            if (not actor.is_guest or tenant is None or not tenant.is_demo
+                    or req.tool_name != "task_mutate" or req.risk_level != "medium"
+                    or req.requester_id != actor.user_id):
+                raise ForbiddenError("Guests may only review their own sandbox checklist tasks.")
+        if actor.role == "member" and req.requester_id != actor.user_id:
             raise ForbiddenError("Members may only approve their own medium-risk actions; managers/admins required otherwise.")
 
-        req.status = "approved" if approve else "rejected"
-        req.decided_by = actor.user_id
-        req.decision_reason = reason
-        req.decided_at = now
-        await db.flush()
+        decided = await db.execute(
+            update(ApprovalRequest)
+            .where(ApprovalRequest.id == req.id, ApprovalRequest.tenant_id == actor.tenant_id,
+                   ApprovalRequest.status == "pending", ApprovalRequest.expires_at > now)
+            .values(status="approved" if approve else "rejected", decided_by=actor.user_id,
+                    decision_reason=reason, decided_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        if decided.rowcount != 1:
+            raise ConflictError("Approval was already decided or expired")
+        await db.refresh(req)
         return req
 
     async def consume_for_execution(
@@ -153,9 +165,18 @@ class ApprovalService:
         if req.policy_version != expected_decision.policy_version:
             raise PolicyBlockedError("Approval invalidated: policy version changed")
 
-        req.status = "consumed"
-        req.consumed_at = now
-        await db.flush()
+        consumed = await db.execute(
+            update(ApprovalRequest)
+            .where(ApprovalRequest.id == req.id, ApprovalRequest.tenant_id == actor.tenant_id,
+                   ApprovalRequest.status == "approved", ApprovalRequest.expires_at > now,
+                   ApprovalRequest.action_hash == expected_decision.action_hash,
+                   ApprovalRequest.policy_version == expected_decision.policy_version)
+            .values(status="consumed", consumed_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        if consumed.rowcount != 1:
+            raise PolicyBlockedError("Approval was consumed, expired, or changed before execution")
+        await db.refresh(req)
         return req
 
     async def invalidate_for_run(self, db: AsyncSession, *, tenant_id: str, run_id: str) -> int:
@@ -185,6 +206,9 @@ class ApprovalService:
         tool_invocation_id: str | None = None,
         approval_id: str | None = None,
     ) -> EvidenceReceipt:
+        # Serialize appends for a tenant on PostgreSQL. The effect and receipt
+        # share the caller's transaction; SQLite serializes its writes itself.
+        await db.execute(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update())
         # Resolve the true chain tail deterministically even when multiple receipts
         # share the same millisecond timestamp (e.g., Windows / SQLite fast bursts).
         existing_stmt = (
@@ -243,6 +267,20 @@ class ApprovalService:
 
         by_prev: dict[str, list[EvidenceReceipt]] = {}
         for row in rows:
+            material = canonical_json({
+                "prev_hash": row.prev_hash,
+                "tenant_id": row.tenant_id,
+                "run_id": row.run_id,
+                "step_id": row.step_id,
+                "tool_invocation_id": row.tool_invocation_id,
+                "approval_id": row.approval_id,
+                "action_hash": row.action_hash,
+                "outcome": row.outcome,
+                "verification_method": row.verification_method,
+                "observed_evidence": row.observed_evidence_json,
+            })
+            if hashlib.sha256(material.encode("utf-8")).hexdigest() != row.receipt_hash:
+                return False, len(rows)
             by_prev.setdefault(row.prev_hash, []).append(row)
 
         # Every link in a valid linear hash chain must be unique (no forks)
