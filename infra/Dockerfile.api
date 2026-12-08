@@ -2,7 +2,8 @@ FROM python:3.11-slim
 
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    VAS_STORAGE_ROOT=/app/data/uploads
 
 COPY pyproject.toml README.md ./
 COPY packages ./packages
@@ -10,7 +11,13 @@ COPY apps/api ./apps/api
 COPY infra ./infra
 COPY examples ./examples
 
-RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir .
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir . \
+    && useradd --create-home --shell /bin/bash vas \
+    && mkdir -p /app/data/uploads \
+    && chown -R vas:vas /app/data
 
+USER vas
 EXPOSE 8000
-CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

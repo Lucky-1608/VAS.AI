@@ -123,10 +123,14 @@ async def create_all_tables(engine: AsyncEngine | None = None) -> None:
     target = engine or get_engine()
     async with target.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        # Non-destructive backfill for local SQLite dev DBs upgraded across minor schema additions
-        if target.url.get_backend_name() == "sqlite":
+        # Non-destructive backfill for existing SQLite or PostgreSQL DBs upgraded across minor schema additions
+        dialect = target.url.get_backend_name()
+        if dialect == "sqlite":
             cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(users)"))).fetchall()}
             if "is_guest" not in cols:
                 await conn.execute(text("ALTER TABLE users ADD COLUMN is_guest BOOLEAN NOT NULL DEFAULT 0"))
             if "expires_at" not in cols:
                 await conn.execute(text("ALTER TABLE users ADD COLUMN expires_at DATETIME"))
+        elif dialect == "postgresql":
+            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS is_guest BOOLEAN NOT NULL DEFAULT FALSE"))
+            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ"))
