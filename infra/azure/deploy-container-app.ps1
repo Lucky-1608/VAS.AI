@@ -22,6 +22,23 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+function Invoke-Az {
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$AzArgs)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = & az @AzArgs 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($code -ne 0) {
+        $msg = ($out | Out-String).Trim()
+        throw "az $($AzArgs[0..([Math]::Min(2, $AzArgs.Length - 1))] -join ' ') failed (exit $code):`n$msg"
+    }
+    return ($out | Where-Object { $_ -is [string] -or $_.Exception -eq $null })
+}
+
 if (-not (Get-Command az -ErrorAction SilentlyContinue)) {
     throw "Azure CLI ('az') is not installed. Install it from https://aka.ms/installazurecliwindows and run 'az login'."
 }
@@ -68,22 +85,28 @@ $oracleModel = if ($envMap["ORACLE_OLLAMA_MODEL"]) { $envMap["ORACLE_OLLAMA_MODE
 $corsOrigins = "$VercelOrigin,http://localhost:5173,http://127.0.0.1:5173"
 
 Write-Host "Ensuring Azure Container Apps CLI extension is installed..."
-az extension add --name containerapp --upgrade --only-show-errors | Out-Null
+Invoke-Az extension add --name containerapp --upgrade --only-show-errors | Out-Null
 
 Write-Host "Creating resource group '$ResourceGroup' in '$Location'..."
-az group create --name $ResourceGroup --location $Location --only-show-errors | Out-Null
+Invoke-Az group create --name $ResourceGroup --location $Location --only-show-errors | Out-Null
 
 Write-Host "Creating Container Apps environment '$EnvironmentName'..."
-az containerapp env create `
+Invoke-Az containerapp env create `
     --name $EnvironmentName `
     --resource-group $ResourceGroup `
     --location $Location `
     --only-show-errors | Out-Null
 
-$exists = az containerapp show --name $AppName --resource-group $ResourceGroup --query "name" -o tsv 2>$null
-if ($LASTEXITCODE -eq 0 -and $exists) {
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+$existsRaw = & az containerapp show --name $AppName --resource-group $ResourceGroup --query "name" -o tsv --only-show-errors 2>$null
+$existsCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+$exists = ($existsCode -eq 0 -and -not [string]::IsNullOrWhiteSpace(($existsRaw | Out-String)))
+
+if ($exists) {
     Write-Host "Updating existing Container App '$AppName'..."
-    az containerapp secret set `
+    Invoke-Az containerapp secret set `
         --name $AppName `
         --resource-group $ResourceGroup `
         --secrets `
@@ -94,7 +117,7 @@ if ($LASTEXITCODE -eq 0 -and $exists) {
             "oracle-api-key=$($envMap['ORACLE_OLLAMA_API_KEY'])" `
         --only-show-errors | Out-Null
 
-    az containerapp update `
+    Invoke-Az containerapp update `
         --name $AppName `
         --resource-group $ResourceGroup `
         --image $Image `
@@ -121,7 +144,7 @@ if ($LASTEXITCODE -eq 0 -and $exists) {
         --only-show-errors | Out-Null
 } else {
     Write-Host "Creating Container App '$AppName' (minReplicas=$MinReplicas, maxReplicas=$MaxReplicas)..."
-    az containerapp create `
+    Invoke-Az containerapp create `
         --name $AppName `
         --resource-group $ResourceGroup `
         --environment $EnvironmentName `
@@ -157,7 +180,15 @@ if ($LASTEXITCODE -eq 0 -and $exists) {
         --only-show-errors | Out-Null
 }
 
-$fqdn = az containerapp show --name $AppName --resource-group $ResourceGroup --query "properties.configuration.ingress.fqdn" -o tsv
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+$fqdnRaw = & az containerapp show --name $AppName --resource-group $ResourceGroup --query "properties.configuration.ingress.fqdn" --output tsv --only-show-errors 2>$null
+$fqdnCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($fqdnCode -ne 0) {
+    throw "Failed to fetch Azure Container App FQDN for '$AppName'."
+}
+$fqdn = ($fqdnRaw | Out-String).Trim()
 $baseUrl = "https://$fqdn"
 Write-Host ""
 Write-Host "Deployment complete!" -ForegroundColor Green
