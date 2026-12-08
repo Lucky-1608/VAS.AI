@@ -12,10 +12,21 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("users", sa.Column("is_guest", sa.Boolean(), nullable=False, server_default=sa.false()))
-    op.add_column("users", sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True))
+    bind = op.get_bind()
+    existing_cols = {col["name"] for col in sa.inspect(bind).get_columns("users")}
+    if "is_guest" not in existing_cols:
+        op.add_column(
+            "users",
+            sa.Column("is_guest", sa.Boolean(), nullable=False, server_default=sa.false()),
+        )
+    if "expires_at" not in existing_cols:
+        op.add_column("users", sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True))
 
 
 def downgrade() -> None:
-    op.drop_column("users", "expires_at")
-    op.drop_column("users", "is_guest")
+    bind = op.get_bind()
+    existing_cols = {col["name"] for col in sa.inspect(bind).get_columns("users")}
+    if "expires_at" in existing_cols:
+        op.drop_column("users", "expires_at")
+    if "is_guest" in existing_cols:
+        op.drop_column("users", "is_guest")
