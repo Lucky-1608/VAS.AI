@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, BookOpen, Calendar, Plus, Search, Sparkles } from "lucide-react";
+import { useVasStore } from "../stores/useVasStore";
 import { api } from "../lib/api";
 import { Panel, StatusBadge } from "../components/ErrorBoundary";
 import { CoreState } from "../components/VasOrb";
@@ -13,6 +14,7 @@ interface SharedProps {
 // Personal Workspace (Adaptive Morning Briefing, Tasks, Reminders, Memory)
 // =========================================================================
 export const PersonalWorkspace: React.FC<SharedProps> = () => {
+  const isGuest = useVasStore((state) => state.user?.role === "guest");
   const [briefing, setBriefing] = useState<Record<string, unknown> | null>(null);
   const [memories, setMemories] = useState<Array<Record<string, unknown>>>([]);
   const [tasks, setTasks] = useState<Array<Record<string, unknown>>>([]);
@@ -25,7 +27,7 @@ export const PersonalWorkspace: React.FC<SharedProps> = () => {
   const load = async () => {
     const [b, m, t, r] = await Promise.all([
       api.get<Record<string, unknown>>("/api/v1/personal/briefing?available_minutes=180"),
-      api.get<Array<Record<string, unknown>>>("/api/v1/personal/memories"),
+      isGuest ? [] : api.get<Array<Record<string, unknown>>>("/api/v1/personal/memories"),
       api.get<Array<Record<string, unknown>>>("/api/v1/personal/tasks"),
       api.get<Array<Record<string, unknown>>>("/api/v1/personal/reminders"),
     ]);
@@ -36,7 +38,7 @@ export const PersonalWorkspace: React.FC<SharedProps> = () => {
   };
 
   useEffect(() => {
-    void load();
+    void load().catch((err) => setMsg(err instanceof Error ? err.message : "Unable to load personal workspace."));
   }, []);
 
   const addMemory = async () => {
@@ -86,6 +88,7 @@ export const PersonalWorkspace: React.FC<SharedProps> = () => {
         </p>
       </div>
 
+      {msg && <p role="status" className="text-xs text-[#A0A4AD]">{msg}</p>}
       {briefing && (
         <Panel
           title="Today's Adaptive Agenda"
@@ -173,7 +176,7 @@ export const PersonalWorkspace: React.FC<SharedProps> = () => {
           )}
         </Panel>
 
-        <Panel title="Quick Preferences" subtitle="User-isolated memory entries">
+        {!isGuest && <Panel title="Quick Preferences" subtitle="User-isolated memory entries">
           <div className="space-y-3">
             <div className="grid gap-2 sm:grid-cols-[120px_1fr_auto]">
               <input
@@ -196,7 +199,6 @@ export const PersonalWorkspace: React.FC<SharedProps> = () => {
                 Save
               </button>
             </div>
-            {msg && <p className="text-xs text-[#70C69B]">{msg}</p>}
             <div className="divide-y divide-[#27292E] text-xs">
               {memories.map((m) => (
                 <div key={String(m.id)} className="flex items-start justify-between gap-2 py-2.5">
@@ -218,7 +220,7 @@ export const PersonalWorkspace: React.FC<SharedProps> = () => {
               ))}
             </div>
           </div>
-        </Panel>
+        </Panel>}
       </div>
     </div>
   );
@@ -236,8 +238,11 @@ export const ResearchLabWorkspace: React.FC<SharedProps> = ({ onCoreState }) => 
   const [followup, setFollowup] = useState("");
   const [followupAnswer, setFollowupAnswer] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const runResearch = async () => {
+    if (loading) return;
+    setError(null);
     setLoading(true);
     onCoreState("executing_tools");
     try {
@@ -250,6 +255,9 @@ export const ResearchLabWorkspace: React.FC<SharedProps> = ({ onCoreState }) => 
       setSelectedFinding(findings[0] || null);
       setFollowupAnswer(null);
       onCoreState("completed");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Research failed. Please retry.");
+      onCoreState("failed");
     } finally {
       setLoading(false);
     }
@@ -257,11 +265,10 @@ export const ResearchLabWorkspace: React.FC<SharedProps> = ({ onCoreState }) => 
 
   const askFollowup = async () => {
     if (!session?.id || !followup.trim()) return;
-    const res = await api.post<Record<string, unknown>>(
-      `/api/v1/research/sessions/${session.id}/followup`,
-      { question: followup }
-    );
-    setFollowupAnswer(res);
+    setError(null);
+    try {
+      setFollowupAnswer(await api.post<Record<string, unknown>>(`/api/v1/research/sessions/${session.id}/followup`, { question: followup }));
+    } catch (err) { setError(err instanceof Error ? err.message : "Follow-up failed. Please retry."); onCoreState("failed"); }
   };
 
   const report = (session?.report as Record<string, unknown>) || null;
@@ -278,6 +285,7 @@ export const ResearchLabWorkspace: React.FC<SharedProps> = ({ onCoreState }) => 
         </p>
       </div>
 
+      {error && <p role="alert" className="text-xs text-[#E27D83]">{error}</p>}
       {/* Clean Search Bar */}
       <div className="flex flex-col gap-2.5 sm:flex-row">
         <div className="relative flex-1">

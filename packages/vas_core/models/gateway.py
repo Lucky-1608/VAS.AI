@@ -121,6 +121,8 @@ class ModelGateway:
 
         eligible: list[ModelProvider] = []
         skipped_reasons: list[str] = []
+        selected = self._providers.get(order[0]) if order else None
+        explicitly_selected_fixture = bool(selected and selected.capabilities.is_fixture)
 
         for name in order:
             p = self._providers.get(name)
@@ -128,6 +130,9 @@ class ModelGateway:
                 continue
             if not p.enabled:
                 skipped_reasons.append(f"{name}:disabled")
+                continue
+            if p.capabilities.is_fixture and not explicitly_selected_fixture:
+                skipped_reasons.append(f"{name}:fixture_requires_explicit_selection")
                 continue
             if not p.capabilities.chat:
                 skipped_reasons.append(f"{name}:no_chat")
@@ -241,6 +246,8 @@ class ModelGateway:
                             repaired.parsed_json = self._validate_structured_json(repaired.content, request.json_schema)
                             resp = repaired
 
+                    # Provider identity is authoritative even when a scripted response omitted its fixture flag.
+                    resp.is_fixture = resp.is_fixture or provider.capabilities.is_fixture
                     if request.token_budget is not None and (resp.usage.total_tokens or 0) > request.token_budget:
                         raise ModelProviderError(
                             "Response exceeded token budget",
@@ -302,10 +309,14 @@ class ModelGateway:
 
     async def embed(self, texts: list[str], *, namespace: str = "default", preferred_provider: str | None = None) -> EmbeddingResult:
         candidates = [preferred_provider] if preferred_provider else list(self.provider_order)
+        selected = self._providers.get(candidates[0]) if candidates else None
+        explicitly_selected_fixture = bool(selected and selected.capabilities.is_fixture)
         for name in candidates:
             if not name or name not in self._providers:
                 continue
             p = self._providers[name]
+            if p.capabilities.is_fixture and not explicitly_selected_fixture:
+                continue
             if not p.enabled or not p.capabilities.embeddings:
                 continue
             result = await p.embed(texts)
@@ -352,6 +363,8 @@ class ModelGateway:
         active_provider = ""
         active_model = ""
         status_label = "Provider unavailable"
+        eligible, _ = self._eligible_providers(ModelRequest(messages=[]))
+        eligible_names = {p.name for p in (eligible if self.fallback_enabled else eligible[:1])}
 
         for name in self.provider_order:
             p = self._providers.get(name)
@@ -368,13 +381,13 @@ class ModelGateway:
             last_error = str(getattr(p, "last_error", "") or breaker.last_error)
             max_conc = int(getattr(p, "max_concurrency", 4))
 
-            if healthy and not active_provider:
+            if healthy and name in eligible_names and not active_provider:
                 active_provider = p.name
                 active_model = p.default_model
                 if p.name == "oracle_ollama":
                     status_label = "Oracle connected"
                 elif p.capabilities.is_fixture:
-                    status_label = "Fallback fixture active" if self.provider_order[0] == "oracle_ollama" else "Local fixture active"
+                    status_label = "Explicit offline fixture selected"
                 else:
                     status_label = "Local inference available"
 
@@ -403,6 +416,7 @@ class ModelGateway:
                     "last_error": last_error,
                     "max_concurrency": max_conc,
                     "capabilities": p.capabilities.model_dump(),
+                    "eligible_for_requests": name in eligible_names,
                 }
             )
             statuses.append(base)
@@ -459,7 +473,7 @@ def get_model_gateway() -> ModelGateway:
         )
 
     registered_names = {p.name for p in providers}
-    desired = [settings.primary_provider, settings.default_model_provider, "oracle_ollama", "ollama", "fake", "openai_compatible", "opencode"]
+    desired = [settings.primary_provider, "oracle_ollama", "ollama", "openai_compatible", settings.default_model_provider, "fake", "opencode"]
     seen: list[str] = []
     for item in desired:
         if item and item in registered_names and item not in seen:

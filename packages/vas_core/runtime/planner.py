@@ -14,7 +14,7 @@ from vas_core.db.models import Goal, PlanVersion
 from vas_core.db.repository import get_scoped_or_404
 from vas_core.errors import VasError
 from vas_core.models.gateway import ModelGateway
-from vas_core.models.types import ChatMessage, ModelRequest
+from vas_core.models.types import ChatMessage, ModelRequest, response_provenance
 from vas_core.security.policy import FORBIDDEN_TOOLS
 from vas_core.tools.registry import ToolRegistry
 
@@ -122,6 +122,8 @@ class PlannerService:
         project_id: str | None = None,
         explicit_steps: list[PlanStepSpec] | None = None,
     ) -> tuple[Goal, PlanVersion]:
+        provenance = {"provider": "manual", "model": None, "is_fixture": False,
+                      "degraded": False, "model_provenance": [], "verification_status": "unverified"}
         if explicit_steps is not None:
             validated_steps = validate_plan_dag(explicit_steps, self.registry)
             summary = f"Structured plan for: {title}"
@@ -159,6 +161,9 @@ class PlannerService:
                 )
             )
             parsed = resp.parsed_json or {}
+            provenance = {"provider": resp.provider, "model": resp.model, "is_fixture": resp.is_fixture,
+                          "degraded": resp.is_fixture, "verification_status": "unverified",
+                          "model_provenance": [response_provenance(resp, task_type="planning")]}
             # Normalize unknown non-forbidden tool_hint guesses from live LLMs while keeping forbidden tools strictly blocked
             raw_steps = parsed.get("steps") or []
             if isinstance(raw_steps, list):
@@ -209,6 +214,7 @@ class PlannerService:
             steps_json=[s.model_dump() for s in validated_steps],
             clarifications_needed=clarifications,
             is_approved_to_run=False,
+            provenance_json=provenance,
         )
         db.add(plan)
         await db.flush()
@@ -223,9 +229,12 @@ class PlannerService:
         summary: str,
         steps: list[PlanStepSpec],
     ) -> PlanVersion:
-        goal = await get_scoped_or_404(db, Goal, tenant_id=actor.tenant_id, record_id=goal_id)
+        goal = await get_scoped_or_404(db, Goal, tenant_id=actor.tenant_id, record_id=goal_id, user_id=actor.user_id)
+        await db.execute(select(Goal.id).where(Goal.id == goal.id).with_for_update())
+        await db.refresh(goal)
         validated_steps = validate_plan_dag(steps, self.registry)
         new_version = goal.active_plan_version + 1
+        previous = await self.get_active_plan(db, tenant_id=actor.tenant_id, goal_id=goal_id)
         plan = PlanVersion(
             tenant_id=actor.tenant_id,
             goal_id=goal.id,
@@ -235,6 +244,7 @@ class PlannerService:
             steps_json=[s.model_dump() for s in validated_steps],
             clarifications_needed=[],
             is_approved_to_run=False,
+            provenance_json={**previous.provenance_json, "edited_by_user": True, "verification_status": "unverified"},
         )
         db.add(plan)
         goal.active_plan_version = new_version

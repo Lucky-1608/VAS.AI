@@ -77,8 +77,8 @@ async def test_oracle_model_discovery_chat_stream_and_error_handling():
     assert res_401["status"] == "auth_failed"
     assert res_401["connected"] is False
 
-    # 5. Capability mismatch (embeddings) cleanly falls back to compatible fallback provider
-    emb = await gw.embed(["hello world"], namespace="ora_test")
+    # 5. Fixture embeddings require explicit selection; live providers never silently substitute them.
+    emb = await gw.embed(["hello world"], namespace="ora_test", preferred_provider="fake")
     assert emb.provider == "fake"
 
     # 6. Diagnostics never leak API key
@@ -95,8 +95,9 @@ async def test_models_diagnostics_and_oracle_endpoints_no_500(test_env):
     admin_h, _ = await login_headers(client, "admin@demo.local", "AdminPass123!")
     member_h, _ = await login_headers(client, "member@demo.local", "MemberPass123!")
 
-    # Diagnostics returns 200 cleanly (fixes prior 500 bug!) and exposes Oracle provider honestly
-    diag = await client.get("/api/v1/models/diagnostics", headers=member_h)
+    # Detailed diagnostics require the existing manager/admin permission.
+    assert (await client.get("/api/v1/models/diagnostics", headers=member_h)).status_code == 403
+    diag = await client.get("/api/v1/models/diagnostics", headers=admin_h)
     assert diag.status_code == 200
     data = diag.json()
     assert any(p["name"] == "oracle_ollama" and p["display_name"] == "Oracle — Self-hosted Ollama" for p in data["providers"])

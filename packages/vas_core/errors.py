@@ -80,6 +80,19 @@ def error_envelope(
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    from vas_core.models.types import ModelProviderError
+
+    @app.exception_handler(ModelProviderError)
+    async def handle_model_unavailable(_request: Request, exc: ModelProviderError) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content=error_envelope(
+                "model_unavailable",
+                "The configured model is unavailable. Please retry or configure an available provider.",
+                {"provider": exc.provider, "category": exc.category, "retryable": exc.retryable},
+            ),
+        )
+
     @app.exception_handler(VasError)
     async def handle_vas_error(_request: Request, exc: VasError) -> JSONResponse:
         return JSONResponse(

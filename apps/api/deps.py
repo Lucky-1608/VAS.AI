@@ -13,7 +13,7 @@ from vas_core.auth.security import ActorContext, decode_access_token
 from vas_core.brain.central import VASBrain
 from vas_core.config import get_settings, utc_now
 from vas_core.db.base import get_db
-from vas_core.db.models import User
+from vas_core.db.models import RefreshToken, User
 from vas_core.domains.analytics import AnalyticsStudioService
 from vas_core.domains.automation import AutomationStudioService
 from vas_core.domains.developer import DeveloperStudioService
@@ -162,6 +162,31 @@ def get_guest_requests_remaining(user_id: str) -> int:
     return max(0, GUEST_REQUEST_BUDGET - used)
 
 
+async def load_session_user(db: AsyncSession, raw_token: str) -> tuple[ActorContext, User]:
+    actor = decode_access_token(raw_token)
+    # Re-verify user is still active in DB
+    stmt = select(User).where(User.id == actor.user_id, User.tenant_id == actor.tenant_id)
+    user = (await db.execute(stmt)).scalar_one_or_none()
+    if user is None or not user.is_active:
+        raise AuthError("User session revoked or inactive")
+
+    if actor.session_id:
+        session = (await db.execute(select(RefreshToken).where(
+            RefreshToken.id == actor.session_id,
+            RefreshToken.user_id == actor.user_id,
+            RefreshToken.tenant_id == actor.tenant_id,
+        ))).scalar_one_or_none()
+        if session is None or session.revoked_at is not None:
+            raise AuthError("Session revoked or rotated", code="session_revoked")
+
+    if user.expires_at is not None:
+        exp = user.expires_at if user.expires_at.tzinfo else user.expires_at.replace(tzinfo=timezone.utc)
+        if exp <= utc_now():
+            raise AuthError("Guest demonstration session expired. Start a new demo or register an account.", code="session_expired")
+
+    return actor, user
+
+
 async def get_current_actor(
     request: Request,
     authorization: str | None = Header(default=None),
@@ -174,27 +199,17 @@ async def get_current_actor(
         raw_token = authorization[7:].strip()
     elif vas_access_token:
         raw_token = vas_access_token.strip()
-    elif token_param:
+    elif token_param and request.url.path.endswith("/events"):
         # Allowed ONLY for SSE EventSource endpoints where custom Authorization headers are restricted in browsers
         raw_token = token_param.strip()
 
     if not raw_token:
         raise AuthError("Missing Bearer access token")
 
-    actor = decode_access_token(raw_token)
-    # Re-verify user is still active in DB
-    stmt = select(User).where(User.id == actor.user_id, User.tenant_id == actor.tenant_id)
-    user = (await db.execute(stmt)).scalar_one_or_none()
-    if user is None or not user.is_active:
-        raise AuthError("User session revoked or inactive")
-
-    if user.expires_at is not None:
-        exp = user.expires_at if user.expires_at.tzinfo else user.expires_at.replace(tzinfo=timezone.utc)
-        if exp <= utc_now():
-            raise AuthError("Guest demonstration session expired. Start a new demo or register an account.", code="session_expired")
+    actor, user = await load_session_user(db, raw_token)
 
     # Enforce per-session execution/request budget for temporary guest accounts
-    if user.is_guest and request.url.path not in {"/api/v1/auth/me", "/api/v1/auth/logout"}:
+    if user.is_guest and request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path not in {"/api/v1/auth/me", "/api/v1/auth/logout"}:
         used = _guest_request_counts.get(user.id, 0)
         if used >= GUEST_REQUEST_BUDGET:
             raise RateLimitError(

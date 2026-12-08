@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 
 from vas_core.models.types import (
+    ChatMessage,
     EmbeddingResult,
     ModelProviderError,
     ModelRequest,
@@ -23,6 +24,34 @@ from vas_core.models.types import (
     UsageMetadata,
 )
 from vas_core.security.ssrf import validate_safe_url
+
+
+def serialize_chat_messages(messages: list[ChatMessage], *, native_ollama: bool = False) -> list[dict[str, Any]]:
+    """Preserve assistant calls and associate each result with the correct tool call."""
+    serialized: list[dict[str, Any]] = []
+    for message in messages:
+        item: dict[str, Any] = {"role": message.role, "content": message.content}
+        if message.tool_calls:
+            item["tool_calls"] = [
+                {
+                    **({} if native_ollama else {"id": call.id, "type": "function"}),
+                    "function": {
+                        "name": call.name,
+                        "arguments": call.arguments if native_ollama else json.dumps(call.arguments),
+                    },
+                }
+                for call in message.tool_calls
+            ]
+        if message.role == "tool":
+            if native_ollama:
+                if message.name:
+                    item["tool_name"] = message.name
+            elif message.tool_call_id:
+                item["tool_call_id"] = message.tool_call_id
+        elif message.name:
+            item["name"] = message.name
+        serialized.append(item)
+    return serialized
 
 
 class FakeModelProvider:
@@ -188,7 +217,10 @@ class FakeModelProvider:
         # Synthesize grounded summary from tool observations if available
         if tool_messages:
             obs_summary = "; ".join(f"{m.name}: {m.content[:180]}" for m in tool_messages)
-            content = f"Completed goal synthesis using verified tool evidence ({len(tool_messages)} tool calls). Observations: {obs_summary}"
+            content = (
+                f"[Fixture:{self.default_model}] Offline scripted synthesis from {len(tool_messages)} tool observations. "
+                f"This is not a verified goal answer. Observations: {obs_summary}"
+            )
         else:
             content = f"[Fixture:{self.default_model}] Processed request: {user_text[:240]}"
 
@@ -210,7 +242,7 @@ class FakeModelProvider:
         props = (request.json_schema or {}).get("properties", {})
         if "steps" in props:
             return {
-                "summary": f"Structured DAG plan for: {user_text[:120]}",
+                "summary": f"[Fixture:{self.default_model}] Example DAG; review every step for your goal: {user_text[:120]}",
                 "clarifications_needed": [],
                 "steps": [
                     {
@@ -363,7 +395,7 @@ class OllamaModelProvider:
         start = time.perf_counter()
         payload: dict[str, Any] = {
             "model": request.preferred_model or self.default_model,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "messages": serialize_chat_messages(request.messages, native_ollama=True),
             "stream": False,
             "options": {"temperature": request.temperature, "num_predict": request.max_tokens},
         }
@@ -485,7 +517,7 @@ class OpenAICompatibleProvider:
         start = time.perf_counter()
         payload: dict[str, Any] = {
             "model": request.preferred_model or self.default_model,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "messages": serialize_chat_messages(request.messages),
             "temperature": request.temperature,
             "max_tokens": request.max_tokens,
         }
@@ -798,7 +830,7 @@ class OracleOllamaProvider:
         model_id = request.preferred_model or self.default_model
         payload: dict[str, Any] = {
             "model": model_id,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "messages": serialize_chat_messages(request.messages),
             "temperature": request.temperature,
             "max_tokens": request.max_tokens,
             "stream": False,
@@ -890,7 +922,7 @@ class OracleOllamaProvider:
             return
         payload: dict[str, Any] = {
             "model": request.preferred_model or self.default_model,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "messages": serialize_chat_messages(request.messages),
             "temperature": request.temperature,
             "max_tokens": request.max_tokens,
             "stream": True,

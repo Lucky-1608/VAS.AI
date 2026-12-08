@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -13,6 +13,7 @@ import {
 import { Activity, Mic, Play, Trash2, Upload } from "lucide-react";
 import { api, UserSession } from "../lib/api";
 import { Panel, StatusBadge } from "../components/ErrorBoundary";
+import { coreStateForOutcome } from "../lib/outcomes";
 import { CoreState } from "../components/VasOrb";
 
 interface SharedProps {
@@ -40,11 +41,11 @@ export const AnalyticsStudioWorkspace: React.FC<SharedProps> = ({ onCoreState })
   };
 
   useEffect(() => {
-    void load();
+    void load().catch((err) => setError(err instanceof Error ? err.message : "Unable to load datasets."));
   }, []);
 
   const runQuery = async () => {
-    if (!selectedId) return;
+    if (!selectedId || loading) return;
     setError(null);
     setLoading(true);
     onCoreState("executing_tools");
@@ -54,7 +55,7 @@ export const AnalyticsStudioWorkspace: React.FC<SharedProps> = ({ onCoreState })
         question,
       });
       setResult(res);
-      onCoreState("completed");
+      onCoreState(coreStateForOutcome(res.status));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Query blocked");
       onCoreState("error");
@@ -64,12 +65,15 @@ export const AnalyticsStudioWorkspace: React.FC<SharedProps> = ({ onCoreState })
   };
 
   const uploadCsv = async (file: File) => {
-    const fd = new FormData();
-    fd.append("name", file.name);
-    fd.append("file", file);
-    const created = await api.post<Record<string, unknown>>("/api/v1/analytics/datasets/upload", fd);
-    await load();
-    setSelectedId(String(created.id));
+    setError(null);
+    try {
+      const fd = new FormData();
+      fd.append("name", file.name);
+      fd.append("file", file);
+      const created = await api.post<Record<string, unknown>>("/api/v1/analytics/datasets/upload", fd);
+      await load();
+      setSelectedId(String(created.id));
+    } catch (err) { setError(err instanceof Error ? err.message : "CSV upload failed."); onCoreState("failed"); }
   };
 
   const chartSpec = (result?.chart_spec as { type?: string; x_key?: string; y_keys?: string[] }) || {};
@@ -138,7 +142,8 @@ export const AnalyticsStudioWorkspace: React.FC<SharedProps> = ({ onCoreState })
             type="button"
             onClick={async () => {
               if (!selectedId) return;
-              setAnomalies(await api.get<Record<string, unknown>>(`/api/v1/analytics/datasets/${selectedId}/anomalies`));
+              try { setAnomalies(await api.get<Record<string, unknown>>(`/api/v1/analytics/datasets/${selectedId}/anomalies`)); }
+              catch (err) { setError(err instanceof Error ? err.message : "Anomaly scan failed."); }
             }}
             className="inline-flex items-center gap-1.5 rounded-md border border-[#27292E] bg-[#0B0C0E] px-3 py-1.5 text-xs text-[#A0A4AD] transition-colors hover:border-[#373A40] hover:text-[#F0F1F3]"
           >
@@ -233,16 +238,26 @@ export const AnalyticsStudioWorkspace: React.FC<SharedProps> = ({ onCoreState })
 // Multimodal Center (Document / PDF / Image + Push-to-Talk + Editable Intent)
 // =========================================================================
 export const MultimodalWorkspace: React.FC<SharedProps> = ({ onCoreState }) => {
-  const [transcript, setTranscript] = useState("Schedule hackathon preparation and compute total budget.");
+  const [transcript, setTranscript] = useState("");
   const [listening, setListening] = useState(false);
   const [artifact, setArtifact] = useState<Record<string, unknown> | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editDeadline, setEditDeadline] = useState("");
-  const [editBudget, setEditBudget] = useState("120, 35, 45");
+  const [editBudget, setEditBudget] = useState("");
   const [execResult, setExecResult] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const recognition = useRef<{ start: () => void; stop: () => void; abort: () => void; onstart: (() => void) | null; onend: (() => void) | null; onerror: (() => void) | null; onresult: ((event: any) => void) | null; lang: string } | null>(null);
+  const confirmLock = useRef(false);
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => () => {
+    const rec = recognition.current;
+    if (rec) { rec.onstart = rec.onend = rec.onerror = rec.onresult = null; rec.abort(); recognition.current = null; }
+  }, []);
+
   const toggleVoice = () => {
+    if (recognition.current) { recognition.current.stop(); return; }
+    setError(null);
     const SpeechRec =
       (window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any })
         .SpeechRecognition ||
@@ -252,6 +267,7 @@ export const MultimodalWorkspace: React.FC<SharedProps> = ({ onCoreState }) => {
       return;
     }
     const rec = new SpeechRec();
+    recognition.current = rec;
     rec.lang = "en-US";
     rec.onstart = () => {
       setListening(true);
@@ -267,10 +283,11 @@ export const MultimodalWorkspace: React.FC<SharedProps> = ({ onCoreState }) => {
       setError("Microphone capture stopped; text input remains active.");
     };
     rec.onend = () => {
+      recognition.current = null;
       setListening(false);
       onCoreState("idle");
     };
-    rec.start();
+    try { rec.start(); } catch { recognition.current = null; setListening(false); setError("Unable to start voice transcription. You can type the instruction instead."); }
   };
 
   const handleUpload = async (file: File) => {
@@ -286,7 +303,7 @@ export const MultimodalWorkspace: React.FC<SharedProps> = ({ onCoreState }) => {
       const intent = (res.structured_intent as Record<string, unknown>) || {};
       setEditTitle(String(intent.goal_title || file.name));
       setEditDeadline(String(intent.deadline || ""));
-      setEditBudget(((intent.budget_numbers as number[]) || [120, 35, 45]).join(", "));
+      setEditBudget(((intent.budget_numbers as number[]) || []).join(", "));
       setExecResult(null);
       onCoreState("idle");
     } catch (e) {
@@ -296,21 +313,26 @@ export const MultimodalWorkspace: React.FC<SharedProps> = ({ onCoreState }) => {
   };
 
   const confirmAndRun = async () => {
-    if (!artifact?.id) return;
+    if (!artifact?.id || confirmLock.current) return;
+    const parts = editBudget.trim() ? editBudget.split(",").map((part) => part.trim()) : [];
+    if (parts.some((part) => !part || !Number.isFinite(Number(part)))) {
+      setError("Enter finite budget numbers separated by commas, or leave the budget empty.");
+      return;
+    }
+    confirmLock.current = true;
+    setConfirming(true);
     onCoreState("executing_tools");
-    const nums = editBudget
-      .split(",")
-      .map((x) => Number(x.trim()))
-      .filter((n) => !Number.isNaN(n));
-    const res = await api.post<Record<string, unknown>>(`/api/v1/multimodal/artifacts/${artifact.id}/confirm`, {
-      corrected_intent: {
-        goal_title: editTitle,
-        deadline: editDeadline,
-        budget_numbers: nums,
-      },
-    });
-    setExecResult(res);
-    onCoreState("completed");
+    setError(null);
+    try {
+      const res = await api.post<Record<string, unknown>>(`/api/v1/multimodal/artifacts/${encodeURIComponent(String(artifact.id))}/confirm`, {
+        corrected_intent: { goal_title: editTitle, deadline: editDeadline, budget_numbers: parts.map(Number) },
+      });
+      setExecResult(res);
+      onCoreState(coreStateForOutcome(res.outcome || res.status));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to confirm the extracted input. Please retry.");
+      onCoreState("failed");
+    } finally { confirmLock.current = false; setConfirming(false); }
   };
 
   return (
@@ -318,7 +340,7 @@ export const MultimodalWorkspace: React.FC<SharedProps> = ({ onCoreState }) => {
       <div className="border-b border-[#27292E] pb-4">
         <h1 className="text-lg font-medium tracking-tight text-[#F0F1F3]">Multimodal</h1>
         <p className="mt-1 text-xs text-[#696E78]">
-          Upload documents or images, capture voice instructions, review extracted intent, and execute verified tools.
+          Upload documents or images, capture voice instructions, review extracted intent, and inspect tool outcomes.
         </p>
       </div>
 
@@ -348,17 +370,19 @@ export const MultimodalWorkspace: React.FC<SharedProps> = ({ onCoreState }) => {
               }`}
             >
               <Mic className="h-3.5 w-3.5" />
-              {listening ? "Listening..." : "Push-to-talk"}
+              {listening ? "Stop voice input" : "Start voice input"}
             </button>
           </div>
+          <p className="text-[11px] text-[#A0A4AD]">Voice transcription uses your browser’s speech service. The transcript adds optional context to your next upload.</p>
           <textarea
+            aria-label="Optional upload instruction"
             rows={2}
             value={transcript}
             onChange={(e) => setTranscript(e.target.value)}
             className="w-full rounded-md border border-[#27292E] bg-[#0B0C0E] p-2.5 text-xs text-[#F0F1F3]"
             placeholder="Editable transcript or instruction..."
           />
-          {error && <p className="text-xs text-[#E1B36A]">{error}</p>}
+          {error && <p role="alert" className="text-xs text-[#E1B36A]">{error}</p>}
         </div>
       </Panel>
 
@@ -398,7 +422,8 @@ export const MultimodalWorkspace: React.FC<SharedProps> = ({ onCoreState }) => {
             <button
               type="button"
               onClick={async () => {
-                await api.delete(`/api/v1/multimodal/artifacts/${artifact.id}`);
+                try { await api.delete(`/api/v1/multimodal/artifacts/${artifact.id}`); }
+                catch (err) { setError(err instanceof Error ? err.message : "Unable to delete upload."); return; }
                 setArtifact(null);
                 setExecResult(null);
               }}
@@ -410,9 +435,10 @@ export const MultimodalWorkspace: React.FC<SharedProps> = ({ onCoreState }) => {
             <button
               type="button"
               onClick={() => void confirmAndRun()}
+              disabled={confirming}
               className="rounded-md bg-[#F0F1F3] px-4 py-1.5 text-xs font-medium text-[#0B0C0E] transition-opacity hover:opacity-90"
             >
-              Confirm & run tools
+              {confirming ? "Running…" : "Confirm & run tools"}
             </button>
           </div>
         </Panel>

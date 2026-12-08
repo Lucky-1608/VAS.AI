@@ -6,7 +6,9 @@ on:
     paths:
       - "packages/**"
       - "apps/api/**"
-      - "infra/Dockerfile.api"
+      - "apps/worker/**"
+      - "infra/**"
+      - "examples/**"
       - "pyproject.toml"
       - ".dockerignore"
       - ".github/workflows/publish-api-image.yml"

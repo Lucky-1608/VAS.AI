@@ -48,6 +48,9 @@ async def test_auth_login_refresh_rotation_logout_and_expired_rejection(test_env
     assert ref.status_code == 200
     new_refresh = ref.json()["refresh_token"]
     assert new_refresh != old_refresh
+    assert (await client.get("/api/v1/auth/me", headers=headers)).status_code == 401
+    headers = {"Authorization": f"Bearer {ref.json()['access_token']}"}
+    assert (await client.get("/api/v1/auth/me", headers=headers)).status_code == 200
 
     # Reusing rotated old refresh token fails
     replay = await client.post("/api/v1/auth/refresh", json={"refresh_token": old_refresh})
@@ -56,6 +59,7 @@ async def test_auth_login_refresh_rotation_logout_and_expired_rejection(test_env
     # Logout revokes active refresh token
     out = await client.post("/api/v1/auth/logout", headers=headers, json={"refresh_token": new_refresh})
     assert out.status_code == 200
+    assert (await client.get("/api/v1/auth/me", headers=headers)).status_code == 401
     after_logout = await client.post("/api/v1/auth/refresh", json={"refresh_token": new_refresh})
     assert after_logout.status_code == 401
 

@@ -8,12 +8,14 @@ export const SystemMonitorPage: React.FC = () => {
     queryKey: ["system", "events"],
     queryFn: () => api.get<Array<Record<string, unknown>>>("/api/v1/events?limit=40"),
     refetchInterval: 10000,
+    refetchIntervalInBackground: false,
   });
 
   const { data: runs = [] } = useQuery({
     queryKey: ["system", "runs"],
     queryFn: () => api.get<Array<Record<string, unknown>>>("/api/v1/runs"),
     refetchInterval: 10000,
+    refetchIntervalInBackground: false,
   });
 
   const { data: invocations = [] } = useQuery({
