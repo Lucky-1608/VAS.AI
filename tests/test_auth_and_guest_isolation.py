@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import select
-from vas_core.db.models import User
+from sqlalchemy import select, text
+from vas_core.config import utc_now
+from vas_core.db.models import AnalyticsDataset, Artifact, Goal, Tenant, User
 
 from apps.api import deps
 
@@ -252,6 +255,36 @@ async def test_isolated_guest_demo_sandbox_permissions_and_budget(test_env: dict
     assert (await client.get("/api/v1/brain/conversations", headers=h_g1)).status_code == 200
     over_budget = await client.post("/api/v1/brain/interact", headers=h_g1, json={"message": "Calculate 17 * 19"})
     assert over_budget.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_demo_session_removes_expired_guest_workspace_with_seeded_data(test_env):
+    client = test_env["client"]
+    factory = test_env["factory"]
+    active_guest = (await client.post("/api/v1/auth/demo-session")).json()["user"]
+    expired_guest = (await client.post("/api/v1/auth/demo-session")).json()["user"]
+    expired_tenant = expired_guest["tenant_id"]
+
+    async with factory() as db:
+        if db.get_bind().dialect.name == "sqlite":
+            await db.execute(text("PRAGMA foreign_keys = ON"))
+        guest = await db.get(User, expired_guest["id"])
+        guest.expires_at = utc_now() - timedelta(minutes=1)
+        db.add(Goal(tenant_id=expired_tenant, user_id=guest.id, title="Guest goal", prompt="Review tasks"))
+        assert await db.scalar(select(AnalyticsDataset.id).where(AnalyticsDataset.tenant_id == expired_tenant))
+        await db.commit()
+
+    response = await client.post("/api/v1/auth/demo-session")
+    assert response.status_code == 200, response.text
+
+    async with factory() as db:
+        assert await db.get(Tenant, expired_tenant) is None
+        assert await db.get(User, expired_guest["id"]) is None
+        assert await db.scalar(select(Goal.id).where(Goal.tenant_id == expired_tenant)) is None
+        assert await db.scalar(select(AnalyticsDataset.id).where(AnalyticsDataset.tenant_id == expired_tenant)) is None
+        assert not (await db.scalars(select(Artifact.id).where(Artifact.tenant_id == expired_tenant))).all()
+        assert await db.get(User, active_guest["id"]) is not None
+        assert await db.scalar(select(Tenant.id).where(Tenant.slug == "demo-alpha")) is not None
 
 
 @pytest.mark.asyncio

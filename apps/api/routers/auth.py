@@ -10,7 +10,7 @@ from datetime import timedelta, timezone
 
 from fastapi import APIRouter, Cookie, Depends, Header, Request, Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from vas_core.auth.security import (
     ActorContext,
@@ -21,7 +21,7 @@ from vas_core.auth.security import (
     verify_password,
 )
 from vas_core.config import get_settings, utc_now
-from vas_core.db.base import get_db
+from vas_core.db.base import Base, get_db
 from vas_core.db.models import RefreshToken, Tenant, User
 from vas_core.db.seed import seed_isolated_workspace
 from vas_core.errors import AuthError, ConflictError, ForbiddenError, RateLimitError, VasError
@@ -297,15 +297,28 @@ async def create_demo_session(
     client_host = request.client.host if request.client else "unknown"
     _check_auth_rate_limit(f"demo:{client_host}")
 
-    # Automatic cleanup of expired guest sessions/tenants
     now = utc_now()
-    expired_users = list(
-        (await db.execute(select(User).where(User.is_guest.is_(True), User.expires_at < now))).scalars().all()
+    expired_guests = select(User.tenant_id).where(User.is_guest.is_(True), User.expires_at < now)
+    retained_users = select(User.tenant_id).where(
+        or_(User.is_guest.is_(False), User.expires_at.is_(None), User.expires_at >= now)
     )
-    if expired_users:
-        expired_tids = [u.tenant_id for u in expired_users]
-        await db.execute(delete(Tenant).where(Tenant.id.in_(expired_tids), Tenant.is_demo.is_(True)))
-        await db.flush()
+    expired_tenants = (
+        select(Tenant.id)
+        .where(
+            Tenant.is_demo.is_(True),
+            Tenant.slug.like("guest-%"),
+            Tenant.id.in_(expired_guests),
+            Tenant.id.not_in(retained_users),
+        )
+        .with_for_update(skip_locked=True)
+    )
+    expired_tenant_ids = (await db.scalars(expired_tenants)).all()
+    if expired_tenant_ids:
+        # Delete tenant data in foreign key order before removing the workspace.
+        for table in reversed(Base.metadata.sorted_tables):
+            if "tenant_id" in table.c:
+                await db.execute(delete(table).where(table.c.tenant_id.in_(expired_tenant_ids)))
+        await db.execute(delete(Tenant).where(Tenant.id.in_(expired_tenant_ids)))
 
     guest_tag = uuid.uuid4().hex[:10]
     tenant = Tenant(slug=f"guest-{guest_tag}", name="VAS Guest Demo Sandbox", is_demo=True)
